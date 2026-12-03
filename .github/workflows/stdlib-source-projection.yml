@@ -11,7 +11,7 @@ jobs:
     timeout-minutes: 40
     env:
       BASE: 58a523ade1f91dee1cab15ca37565152b6a0ee3b
-      SOURCE: 184387a0b8846b016e4ab7c4d64acaefc8a692c9
+      SOURCE: 346925e825b7992d2d5839765e8afd9c2c94d30d
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -23,7 +23,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$(git rev-parse HEAD)" == "$SOURCE" && "$(git rev-parse HEAD^)" == "$BASE" ]]
-          [[ "$(git rev-parse HEAD:go/tools/builders/stdliblist_test.go)" == 7f721305e4301269e8e990ed61c971efabdc7df8 ]]
+          [[ "$(git rev-parse HEAD:go/tools/builders/stdliblist_test.go)" == 2271a3675b7a0e4da45496933b64bf2c897e7686 ]]
           git diff --quiet HEAD --
           [[ "$(uname -m)" == x86_64 && "$(bazel --version)" == 'bazel 9.3.1' ]]
           mkdir "$RUNNER_TEMP/stdlib-evidence"
@@ -116,7 +116,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 184387a0b8846b016e4ab7c4d64acaefc8a692c9
+          ref: 346925e825b7992d2d5839765e8afd9c2c94d30d
           persist-credentials: false
       - name: Build with the SDK sources and a versioned FIPS snapshot
         run: |
