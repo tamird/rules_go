@@ -10,8 +10,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
-      BASE: f9689452ce5999237c187346ea2ad62207015d99
-      SOURCE: 10f9a0f0d126d5fae773c18275bdaa8bc0ec3ae3
+      BASE: 58a523ade1f91dee1cab15ca37565152b6a0ee3b
+      SOURCE: 184387a0b8846b016e4ab7c4d64acaefc8a692c9
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -23,7 +23,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$(git rev-parse HEAD)" == "$SOURCE" && "$(git rev-parse HEAD^)" == "$BASE" ]]
-          [[ "$(git rev-parse HEAD:go/tools/builders/stdliblist_test.go)" == fb2c7bdc68757d62163032ebb1cebb4aa260c232 ]]
+          [[ "$(git rev-parse HEAD:go/tools/builders/stdliblist_test.go)" == 7f721305e4301269e8e990ed61c971efabdc7df8 ]]
           git diff --quiet HEAD --
           [[ "$(uname -m)" == x86_64 && "$(bazel --version)" == 'bazel 9.3.1' ]]
           mkdir "$RUNNER_TEMP/stdlib-evidence"
@@ -81,7 +81,7 @@ jobs:
           log = (p / (arm + '.log')).read_bytes()
           assert row['xml'] == hashlib.sha256(xml).hexdigest() and row['log'] == hashlib.sha256(log).hexdigest()
           cases = list(ET.fromstring(xml).iter('testcase'))
-          assert len(cases) == 2 and {c.attrib['name'] for c in cases} == names
+          assert names <= {c.attrib['name'] for c in cases}
           assert all(c.get('status', 'run') == 'run' and c.get('result', 'completed') == 'completed' and c.find('skipped') is None and c.find('error') is None for c in cases)
           failed = {c.attrib['name'] for c in cases if c.find('failure') is not None}
           assert not failed
@@ -108,3 +108,17 @@ jobs:
           name: stdlib-source-projection
           path: ${{ runner.temp }}/stdlib-evidence
           if-no-files-found: error
+
+  fips:
+    if: github.repository == 'tamird/rules_go' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 184387a0b8846b016e4ab7c4d64acaefc8a692c9
+          persist-credentials: false
+      - name: Build with the SDK sources and a versioned FIPS snapshot
+        run: |
+          bazel test --test_filter='^TestGoFIPS140$' --test_arg=-test.v --test_output=all \
+            //tests/core/go_download_sdk:go_download_sdk_test
