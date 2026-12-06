@@ -114,10 +114,15 @@ func (e *env) runNogo(
 		return nil
 	}
 
+	stdlibDir, err := e.stdlibDir()
+	if err != nil {
+		return err
+	}
 	args := []string{nogoPath}
 	args = append(args, "-p", packagePath)
 	args = append(args, "-fix_dir", outDirPath)
 	args = append(args, "-importcfg", importcfgPath)
+	args = append(args, "-stdlib_dir", stdlibDir)
 	if goVersion != "" {
 		args = append(args, "-go_version", goVersion)
 	}
@@ -144,7 +149,7 @@ func (e *env) runNogo(
 	cmd := e.command([]string{args[0], "-param=" + paramsFile}, nil)
 	out := &bytes.Buffer{}
 	cmd.Stdout, cmd.Stderr = out, out
-	err := cmd.Run()
+	err = cmd.Run()
 	if err == nil {
 		return nil
 	}
