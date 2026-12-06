@@ -21,8 +21,7 @@ import (
 
 // fipsSnapshot reports whether GOFIPS140 selects a snapshot in lib/fips140,
 // as opposed to "off" or "latest", which builds from the SDK's own sources.
-func fipsSnapshot() bool {
-	v := os.Getenv("GOFIPS140")
+func fipsSnapshot(v string) bool {
 	return v != "" && v != "off" && v != "latest"
 }
 
@@ -59,8 +58,8 @@ func addFIPSGodebugDefault(args []string) bool {
 
 // fipsGorootPaths returns the GOROOT paths the go command needs in addition
 // to the usual ones to build with the current GOFIPS140.
-func fipsGorootPaths() []string {
-	if fipsSnapshot() {
+func fipsGorootPaths(mode string) []string {
+	if fipsSnapshot(mode) {
 		return []string{"lib/fips140"}
 	}
 	return nil
