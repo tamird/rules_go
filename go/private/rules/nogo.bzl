@@ -27,6 +27,7 @@ load(
     "//go/private:providers.bzl",
     "EXPORT_PATH",
     "GoArchive",
+    "NogoArchiveInput",
 )
 load(
     "//go/private/rules:transition.bzl",
@@ -85,11 +86,14 @@ def _nogo_impl(ctx):
         name = ctx.label.name,
         source = nogo_info,
     )
-    return [DefaultInfo(
+    providers = [DefaultInfo(
         files = depset([executable]),
         runfiles = runfiles,
         executable = executable,
     )]
+    if ctx.attr.include_package_archive:
+        providers.append(NogoArchiveInput())
+    return providers
 
 _nogo = go_rule(
     implementation = _nogo_impl,
@@ -102,6 +106,9 @@ _nogo = go_rule(
         ),
         "debug": attr.bool(
             default = False,
+        ),
+        "include_package_archive": attr.bool(
+            doc = "Provide the compiled package archive to analyzers via the ${package_archive} analyzer flag value.",
         ),
         "_nogo_srcs": attr.label(
             default = "//go/tools/builders:nogo_srcs",

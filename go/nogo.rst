@@ -296,6 +296,11 @@ An analyzer flag configured with the value ``${stdlib_dir}`` receives the direct
 containing the target Go standard library archives. The compiler install suffix
 selects the archives for the target architecture and build mode.
 
+An analyzer flag configured with ``${package_archive}`` receives the compiled
+archive for the package being analyzed. Set ``include_package_archive = True``
+on the ``nogo`` target to declare this input. Use it for checks that inspect
+compiled instructions because the analysis action waits for compilation.
+
 ``nogo`` also supports a special key to specify the same config for all analyzers, even if they are
 not explicitly specified called ``_base``. See below for an example of its usage.
 

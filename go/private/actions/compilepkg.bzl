@@ -215,6 +215,7 @@ def emit_compilepkg(
             shared_args = shared_args,
             sources = sources,
             cgo_go_srcs = cgo_go_srcs,
+            package_archive = out_lib if go.nogo_include_package_archive else None,
             archives = archives,
             go_version = go.sdk.version,
             out_diagnostics = out_diagnostics,
@@ -229,6 +230,7 @@ def _run_nogo(
         *,
         sources,
         cgo_go_srcs,
+        package_archive,
         archives,
         go_version,
         out_diagnostics,
@@ -248,6 +250,10 @@ def _run_nogo(
     if cgo_go_srcs:
         inputs_direct.append(cgo_go_srcs)
         nogo_args.add_all([cgo_go_srcs], before_each = "-ignore_src")
+
+    if package_archive:
+        inputs_direct.append(package_archive)
+        nogo_args.add("-package_archive", package_archive)
 
     nogo_args.add_all(archives, before_each = "-facts", map_each = _facts)
     if not out_validation:
