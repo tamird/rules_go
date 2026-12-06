@@ -261,6 +261,10 @@ def _run_nogo(
         # nogo_main.go normalizes it before type checking.
         nogo_args.add("-go_version", go_version)
     nogo_args.add("-nogo", nogo.executable)
+    module = go.nogo_module
+    if module != None and module.owner.workspace_name == go.label.workspace_name:
+        inputs_direct.append(module)
+        nogo_args.add("-module_go_mod", module)
 
     # This action runs nogo and produces the facts files for downstream nogo actions.
     # It is important that this action doesn't fail if nogo produces findings, which allows users

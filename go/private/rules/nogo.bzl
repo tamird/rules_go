@@ -27,6 +27,7 @@ load(
     "//go/private:providers.bzl",
     "EXPORT_PATH",
     "GoArchive",
+    "GoNogoModule",
 )
 load(
     "//go/private/rules:transition.bzl",
@@ -107,7 +108,7 @@ def _nogo_impl(ctx):
         files = depset([executable]),
         runfiles = runfiles,
         executable = executable,
-    )]
+    ), GoNogoModule(file = ctx.file.go_mod)]
 
 _nogo = go_rule(
     implementation = _nogo_impl,
@@ -119,6 +120,7 @@ _nogo = go_rule(
         "config": attr.label(
             allow_single_file = True,
         ),
+        "go_mod": attr.label(allow_single_file = True),
         "debug": attr.bool(
             default = False,
         ),
@@ -128,6 +130,7 @@ _nogo = go_rule(
         "_go_context_data": attr.label(default = "//:go_context_data"),
         "_go_config": attr.label(default = "//:go_config"),
         "_diff_deps": attr.label_list(default = [
+            "@org_golang_x_mod//modfile",
             "@com_github_aymanbagabas_go_udiff//:go_default_library",
         ]),
         "_stdlib": attr.label(default = "//:stdlib"),

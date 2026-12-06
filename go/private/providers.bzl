@@ -18,6 +18,8 @@
 # See go/providers.rst#GoInfo for full documentation.
 GoInfo = provider()
 
+GoNogoModule = provider(fields = {"file": "Declared go.mod file for NoGo"})
+
 # This compiled form of a package used in transitive dependencies.
 # This is a configuration specific provider.
 # See go/providers.rst#GoArchiveData for full documentation.

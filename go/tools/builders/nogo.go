@@ -23,7 +23,7 @@ func nogo(args []string) error {
 	var unfilteredSrcs, ignoreSrcs, recompileInternalDeps multiFlag
 	var deps, facts archiveMultiFlag
 	var importPath, packagePath, nogoPath, packageListPath, goVersion string
-	var testFilter string
+	var testFilter, moduleFile string
 	var outFactsPath, outPath string
 	var coverMode string
 	var factsOnly bool
@@ -38,6 +38,7 @@ func nogo(args []string) error {
 	fs.Var(&recompileInternalDeps, "recompile_internal_deps", "The import path of the direct dependencies that needs to be recompiled.")
 	fs.StringVar(&coverMode, "cover_mode", "", "The coverage mode to use. Empty if coverage instrumentation should not be added.")
 	fs.StringVar(&testFilter, "testfilter", "off", "Controls test package filtering")
+	fs.StringVar(&moduleFile, "module_go_mod", "", "Declared go.mod for the analyzed package")
 	fs.StringVar(&nogoPath, "nogo", "", "The nogo binary")
 	fs.StringVar(&goVersion, "go_version", "", "The SDK Go version to forward to nogo, without the leading 'go' prefix (for example 1.24.3).")
 	fs.StringVar(&outFactsPath, "out_facts", "", "The file to emit serialized nogo facts to")
@@ -96,7 +97,7 @@ func nogo(args []string) error {
 	return runNogo(
 		workDir, nogoPath, stdlibDir,
 		goSrcs, otherFiles, ignoreSrcs, facts, factsOnly,
-		importPath, importcfgPath, goVersion, outFactsPath, outPath,
+		importPath, importcfgPath, goVersion, moduleFile, outFactsPath, outPath,
 	)
 }
 
@@ -105,7 +106,7 @@ func runNogo(
 	srcs, otherFiles, ignores []string,
 	facts []archive,
 	factsOnly bool,
-	packagePath, importcfgPath, goVersion, outFactsPath, outDirPath string,
+	packagePath, importcfgPath, goVersion, moduleFile, outFactsPath, outDirPath string,
 ) error {
 	if len(srcs) == 0 {
 		// emit_compilepkg expects a nogo facts file, even if it's empty.
@@ -123,6 +124,9 @@ func runNogo(
 	args = append(args, "-stdlib_dir", stdlibDir)
 	if goVersion != "" {
 		args = append(args, "-go_version", goVersion)
+	}
+	if moduleFile != "" {
+		args = append(args, "-module_go_mod", moduleFile)
 	}
 	for _, fact := range facts {
 		args = append(args, "-fact", fmt.Sprintf("%s=%s", fact.importPath, fact.file))
