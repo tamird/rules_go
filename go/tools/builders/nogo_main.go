@@ -79,6 +79,7 @@ func run(args []string) (error, int) {
 	factsOnly := flags.Bool("facts_only", false, "If true, only facts are emitted, no analyzers are run")
 	importcfg := flags.String("importcfg", "", "The import configuration file")
 	stdlibDir := flags.String("stdlib_dir", "", "The directory containing the target SDK archives")
+	packageArchive := flags.String("package_archive", "", "The compiled archive of the package being analyzed")
 	goVersion := flags.String("go_version", "", "The SDK Go version from rules_go, without the leading 'go' prefix (for example 1.24.3); nogo normalizes it for go/types")
 	moduleFile := flags.String("module_go_mod", "", "Declared go.mod for the analyzed package")
 	packagePath := flags.String("p", "", "The package path (importmap) of the package being compiled")
@@ -102,7 +103,7 @@ func run(args []string) (error, int) {
 		return err, nogoError
 	}
 	diagnostics, pkg, err := checkPackage(
-		analyzers, *packagePath, normalizedGoVersion, *stdlibDir, module,
+		analyzers, *packagePath, normalizedGoVersion, *stdlibDir, *packageArchive, module,
 		packageFile, importMap, factMap, *factsOnly, srcs, ignores, otherFiles,
 	)
 	if err != nil {
@@ -224,7 +225,7 @@ func readImportCfg(file string) (packageFile map[string]string, importMap map[st
 	return packageFile, importMap, nil
 }
 
-func setAnalyzerFlags(a *analysis.Analyzer, flags map[string]string, stdlibDir string) error {
+func setAnalyzerFlags(a *analysis.Analyzer, flags, inputs map[string]string) error {
 	for flagKey, flagVal := range flags {
 		if strings.HasPrefix(flagKey, "-") {
 			return fmt.Errorf("%s: flag should not begin with '-': %s", a.Name, flagKey)
@@ -232,11 +233,11 @@ func setAnalyzerFlags(a *analysis.Analyzer, flags map[string]string, stdlibDir s
 		if flag := a.Flags.Lookup(flagKey); flag == nil {
 			return fmt.Errorf("%s: unrecognized flag: %s", a.Name, flagKey)
 		}
-		if flagVal == "${stdlib_dir}" {
-			if stdlibDir == "" {
-				return fmt.Errorf("%s: analyzer flag %s requires the target SDK archive directory", a.Name, flagKey)
+		if input, ok := inputs[flagVal]; ok {
+			if input == "" {
+				return fmt.Errorf("%s: analyzer flag %s requires %s", a.Name, flagKey, flagVal)
 			}
-			flagVal = stdlibDir
+			flagVal = input
 		}
 		if err := a.Flags.Set(flagKey, flagVal); err != nil {
 			return fmt.Errorf("%s: invalid value for flag: %s=%s: %w", a.Name, flagKey, flagVal, err)
@@ -278,7 +279,7 @@ func readModule(path, packagePath string) (*analysis.Module, error) {
 // This implementation was adapted from that of golang.org/x/tools/go/checker/internal/checker.
 func checkPackage(
 	analyzers []*analysis.Analyzer,
-	packagePath, goVersion, stdlibDir string,
+	packagePath, goVersion, stdlibDir, packageArchive string,
 	module *analysis.Module,
 	packageFile, importMap, factMap map[string]string,
 	factsOnly bool,
@@ -308,17 +309,19 @@ func checkPackage(
 		return act
 	}
 
+	inputs := map[string]string{"${stdlib_dir}": stdlibDir, "${package_archive}": packageArchive}
+
 	// We populate flags for analyzers and their subanalyzers to depth of one. Some analyzers require to provide
 	// flags to their dependencies e.g. nilaway has specific nilaway_config subanalyzer.
 	for _, a := range analyzers {
 		if cfg, ok := configs[a.Name]; ok {
-			if err := setAnalyzerFlags(a, cfg.analyzerFlags, stdlibDir); err != nil {
+			if err := setAnalyzerFlags(a, cfg.analyzerFlags, inputs); err != nil {
 				return nil, nil, err
 			}
 		}
 		for _, ra := range a.Requires {
 			if cfg, ok := configs[ra.Name]; ok {
-				if err := setAnalyzerFlags(ra, cfg.analyzerFlags, stdlibDir); err != nil {
+				if err := setAnalyzerFlags(ra, cfg.analyzerFlags, inputs); err != nil {
 					return nil, nil, err
 				}
 			}

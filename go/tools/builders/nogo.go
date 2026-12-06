@@ -24,7 +24,7 @@ func nogo(args []string) error {
 	var deps, facts archiveMultiFlag
 	var importPath, packagePath, nogoPath, packageListPath, goVersion string
 	var testFilter, moduleFile string
-	var outFactsPath, outPath string
+	var outFactsPath, outPath, packageArchive string
 	var coverMode string
 	var factsOnly bool
 	fs.Var(&unfilteredSrcs, "src", ".go, .c, .cc, .m, .mm, .s, or .S file to be filtered and checked")
@@ -42,6 +42,7 @@ func nogo(args []string) error {
 	fs.StringVar(&nogoPath, "nogo", "", "The nogo binary")
 	fs.StringVar(&goVersion, "go_version", "", "The SDK Go version to forward to nogo, without the leading 'go' prefix (for example 1.24.3).")
 	fs.StringVar(&outFactsPath, "out_facts", "", "The file to emit serialized nogo facts to")
+	fs.StringVar(&packageArchive, "package_archive", "", "The compiled archive for the analyzed package")
 	fs.StringVar(&outPath, "out", "", "The path of the directory to emit logs and fixes into")
 
 	if err := fs.Parse(args); err != nil {
@@ -95,14 +96,14 @@ func nogo(args []string) error {
 	}
 	stdlibDir := filepath.Join(abs(goenv.goroot), "pkg", goenv.installSuffix)
 	return runNogo(
-		workDir, nogoPath, stdlibDir,
+		workDir, nogoPath, stdlibDir, packageArchive,
 		goSrcs, otherFiles, ignoreSrcs, facts, factsOnly,
 		importPath, importcfgPath, goVersion, moduleFile, outFactsPath, outPath,
 	)
 }
 
 func runNogo(
-	workDir, nogoPath, stdlibDir string,
+	workDir, nogoPath, stdlibDir, packageArchive string,
 	srcs, otherFiles, ignores []string,
 	facts []archive,
 	factsOnly bool,
@@ -122,6 +123,9 @@ func runNogo(
 	args = append(args, "-fix_dir", outDirPath)
 	args = append(args, "-importcfg", importcfgPath)
 	args = append(args, "-stdlib_dir", stdlibDir)
+	if packageArchive != "" {
+		args = append(args, "-package_archive", packageArchive)
+	}
 	if goVersion != "" {
 		args = append(args, "-go_version", goVersion)
 	}

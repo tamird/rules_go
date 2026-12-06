@@ -177,6 +177,7 @@ import (
 	"go/ast"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"golang.org/x/tools/go/analysis"
 )
@@ -189,10 +190,11 @@ var Analyzer = &analysis.Analyzer{
 	Doc:  doc,
 }
 
-var stdlibDir string
+var stdlibDir, packageArchive string
 
 func init() {
 	Analyzer.Flags.StringVar(&stdlibDir, "stdlib-dir", "", "target SDK archive directory")
+	Analyzer.Flags.StringVar(&packageArchive, "package-archive", "", "compiled package archive")
 }
 
 func run(pass *analysis.Pass) (interface{}, error) {
@@ -223,6 +225,15 @@ func run(pass *analysis.Pass) (interface{}, error) {
 		pass.Reportf(f.LineStart(4), "trailing assembly exception")
 	}
 
+	if pass.Pkg.Path() == "noerrors" {
+		archive, err := os.ReadFile(packageArchive)
+		if err != nil {
+			return nil, err
+		}
+		if !strings.HasPrefix(string(archive), "!<arch>\n") {
+			return nil, fmt.Errorf("package archive has an invalid header")
+		}
+	}
 	for _, f := range pass.Files {
 		// TODO(samueltan): use package inspector once the latest golang.org/x/tools
 		// changes are pulled into this branch  (see #1755).
@@ -462,6 +473,16 @@ func run(pass *analysis.Pass) (interface{}, error) {
   }
 }
 
+-- archiveconfig.json --
+{
+  "foofuncname": {
+    "analyzer_flags": {
+      "stdlib-dir": "${stdlib_dir}",
+      "package-archive": "${package_archive}"
+    }
+  }
+}
+
 -- baseconfig.json --
 {
   "_base": {
@@ -577,6 +598,7 @@ func Test(t *testing.T) {
 	for _, test := range []struct {
 		desc, config, target string
 		wantSuccess          bool
+		includeArchive       bool
 		includes, excludes   []string
 		bazelArgs            []string
 	}{
@@ -656,11 +678,12 @@ func Test(t *testing.T) {
 			// Ensure that nogo runs even though compilation fails
 			bazelArgs: []string{"--keep_going"},
 		}, {
-			desc:        "no_errors",
-			config:      "config.json",
-			target:      "//:no_errors",
-			wantSuccess: true,
-			excludes:    []string{"no_errors.go"},
+			desc:           "no_errors",
+			config:         "archiveconfig.json",
+			target:         "//:no_errors",
+			wantSuccess:    true,
+			includeArchive: true,
+			excludes:       []string{"no_errors.go"},
 		}, {
 			desc:        "uses_cgo_clean",
 			target:      "//:uses_cgo_clean",
@@ -681,6 +704,9 @@ func Test(t *testing.T) {
 		t.Run(test.desc, func(t *testing.T) {
 			if test.config != "" {
 				customConfig := fmt.Sprintf("config = %q,", test.config)
+				if test.includeArchive {
+					customConfig = "include_package_archive = True,\n    " + customConfig
+				}
 				if err := replaceInFile("BUILD.bazel", origConfig, customConfig); err != nil {
 					t.Fatal(err)
 				}
