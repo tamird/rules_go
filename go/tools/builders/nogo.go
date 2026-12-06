@@ -86,10 +86,11 @@ func nogo(args []string) error {
 		return err
 	}
 
-	return runNogo(workDir, nogoPath, goSrcs, ignoreSrcs, facts, factsOnly, importPath, importcfgPath, goVersion, outFactsPath, outPath)
+	stdlibDir := filepath.Join(abs(os.Getenv("GOROOT")), "pkg", goenv.installSuffix)
+	return runNogo(workDir, nogoPath, stdlibDir, goSrcs, ignoreSrcs, facts, factsOnly, importPath, importcfgPath, goVersion, outFactsPath, outPath)
 }
 
-func runNogo(workDir string, nogoPath string, srcs, ignores []string, facts []archive, factsOnly bool, packagePath, importcfgPath, goVersion, outFactsPath, outDirPath string) error {
+func runNogo(workDir, nogoPath, stdlibDir string, srcs, ignores []string, facts []archive, factsOnly bool, packagePath, importcfgPath, goVersion, outFactsPath, outDirPath string) error {
 	if len(srcs) == 0 {
 		// emit_compilepkg expects a nogo facts file, even if it's empty.
 		err := os.WriteFile(outFactsPath, nil, 0o666)
@@ -124,6 +125,7 @@ func runNogo(workDir string, nogoPath string, srcs, ignores []string, facts []ar
 	}
 
 	cmd := exec.Command(args[0], "-param="+paramsFile)
+	cmd.Env = append(cmd.Environ(), "GO_NOGO_STDLIB_DIR="+stdlibDir)
 	out := &bytes.Buffer{}
 	cmd.Stdout, cmd.Stderr = out, out
 	err := cmd.Run()

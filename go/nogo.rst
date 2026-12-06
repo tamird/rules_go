@@ -208,6 +208,12 @@ ergonomic to apply the fixes to the code base.
 Writing and registering analyzers
 ---------------------------------
 
+Analyzers that need compiler export data beyond a package's imports can use
+``GO_NOGO_STDLIB_DIR``. It points to the declared SDK archive directory for
+the analyzed target, including its architecture and instrumentation mode.
+The directory contains archives named by import path, such as
+``internal/abi.a``.
+
 ``nogo`` analyzers are Go packages that declare a variable named ``Analyzer``
 of type `Analyzer`_ from package `analysis`_. Each analyzer is invoked once per
 Go package, and is provided the abstract syntax trees (ASTs) and type
