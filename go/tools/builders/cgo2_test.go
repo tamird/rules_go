@@ -49,7 +49,6 @@ func fakeCCompiler(t *testing.T, supported, diagnostic string) string {
 }
 
 func TestDefaultCFlags(t *testing.T) {
-	t.Setenv("GOOS", "linux")
 	testCases := []struct {
 		name      string
 		supported string
@@ -78,8 +77,8 @@ func TestDefaultCFlags(t *testing.T) {
 				want = append(want, tc.prefix+"="+abs(".")+"=.", tc.prefix+"="+workDir+"=.")
 			}
 			want = append(want, "-pthread")
-			if got := defaultCFlags(workDir, cc); !reflect.DeepEqual(got, want) {
-				t.Errorf("defaultCFlags(%q, %q) = %q, want %q", workDir, cc, got, want)
+			if got := defaultCFlags(workDir, cc, "linux"); !reflect.DeepEqual(got, want) {
+				t.Errorf("defaultCFlags(%q, %q, linux) = %q, want %q", workDir, cc, got, want)
 			}
 		})
 	}
