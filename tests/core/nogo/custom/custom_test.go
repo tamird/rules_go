@@ -35,6 +35,7 @@ load("@io_bazel_rules_go//go:def.bzl", "go_binary", "go_library", "nogo")
 
 nogo(
     name = "nogo",
+    go_mod = "go.mod",
     deps = [
         ":foofuncname",
         ":importfmt",
@@ -123,7 +124,7 @@ go_library(
 go_library(
     name = "no_errors",
     srcs = ["no_errors.go", "fixture.s", "excluded.s"],
-    importpath = "noerrors",
+    importpath = "example.com/fixture/noerrors",
     deps = [":dep"],
 )
 
@@ -151,6 +152,11 @@ go_library(
     importpath = "panics_no_nogo",
     tags = ["no-nogo"],
 )
+
+-- go.mod --
+module example.com/fixture
+
+go 1.22.0
 
 -- fixture.s --
 // Assembly input for the no_errors package.
@@ -183,8 +189,15 @@ var Analyzer = &analysis.Analyzer{
 }
 
 func run(pass *analysis.Pass) (interface{}, error) {
-	if pass.Pkg.Path() == "noerrors" && (len(pass.OtherFiles) != 1 || filepath.Base(pass.OtherFiles[0]) != "fixture.s") {
-		return nil, fmt.Errorf("OtherFiles = %v, want fixture.s only", pass.OtherFiles)
+	if pass.Pkg.Path() == "example.com/fixture/noerrors" {
+		if len(pass.OtherFiles) != 1 || filepath.Base(pass.OtherFiles[0]) != "fixture.s" {
+			return nil, fmt.Errorf("OtherFiles = %v, want fixture.s only", pass.OtherFiles)
+		}
+		if m := pass.Module; m == nil || m.Path != "example.com/fixture" || m.GoVersion != "go1.22.0" || !m.Main {
+			return nil, fmt.Errorf("Module = %+v, want main module example.com/fixture with go1.22.0", m)
+		}
+	} else if pass.Module != nil {
+		return nil, fmt.Errorf("unexpected metadata for %s: %+v", pass.Pkg.Path(), pass.Module)
 	}
 	for _, f := range pass.Files {
 		// TODO(samueltan): use package inspector once the latest golang.org/x/tools
@@ -495,7 +508,7 @@ func Baz() int {
 -- dep.go --
 package dep
 
-// visibility:noerrors
+// visibility:example.com/fixture/noerrors
 func D() {
 }
 

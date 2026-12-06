@@ -39,6 +39,7 @@ import (
 	"strings"
 	"sync"
 
+	"golang.org/x/mod/modfile"
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/gcexportdata"
 	"golang.org/x/tools/internal/facts"
@@ -77,6 +78,7 @@ func run(args []string) (error, int) {
 	factsOnly := flags.Bool("facts_only", false, "If true, only facts are emitted, no analyzers are run")
 	importcfg := flags.String("importcfg", "", "The import configuration file")
 	goVersion := flags.String("go_version", "", "The SDK Go version from rules_go, without the leading 'go' prefix (for example 1.24.3); nogo normalizes it for go/types")
+	moduleFile := flags.String("module_go_mod", "", "Declared go.mod for the analyzed package")
 	packagePath := flags.String("p", "", "The package path (importmap) of the package being compiled")
 	xPath := flags.String("x", "", "The archive file where serialized facts should be written")
 	nogoFixDir := flags.String("fix_dir", "", "The path of the directory to store the nogo fixes in")
@@ -93,7 +95,11 @@ func run(args []string) (error, int) {
 
 	normalizedGoVersion := normalizeGoVersion(*goVersion)
 
-	diagnostics, pkg, err := checkPackage(analyzers, *packagePath, normalizedGoVersion, packageFile, importMap, factMap, *factsOnly, srcs, ignores, otherFiles)
+	module, err := readModule(*moduleFile, *packagePath)
+	if err != nil {
+		return err, nogoError
+	}
+	diagnostics, pkg, err := checkPackage(analyzers, *packagePath, normalizedGoVersion, module, packageFile, importMap, factMap, *factsOnly, srcs, ignores, otherFiles)
 	if err != nil {
 		return fmt.Errorf("error running analyzers: %v", err), nogoError
 	}
@@ -228,12 +234,38 @@ func setAnalyzerFlags(a *analysis.Analyzer, flags map[string]string) error {
 	return nil
 }
 
+func readModule(path, packagePath string) (*analysis.Module, error) {
+	if path == "" {
+		return nil, nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("reading module metadata: %w", err)
+	}
+	file, err := modfile.ParseLax(path, data, nil)
+	if err != nil {
+		return nil, err
+	}
+	if file.Module == nil {
+		return nil, fmt.Errorf("%s: missing module directive", path)
+	}
+	name := file.Module.Mod.Path
+	if packagePath != name && !strings.HasPrefix(packagePath, name+"/") {
+		return nil, nil
+	}
+	module := &analysis.Module{Path: name, Main: true, GoMod: path, Dir: filepath.Dir(path)}
+	if file.Go != nil {
+		module.GoVersion = "go" + file.Go.Version
+	}
+	return module, nil
+}
+
 // checkPackage runs all the given analyzers on the specified package and
 // returns the source code diagnostics that the must be printed in the build log.
 // It returns an empty string if no source code diagnostics need to be printed.
 //
 // This implementation was adapted from that of golang.org/x/tools/go/checker/internal/checker.
-func checkPackage(analyzers []*analysis.Analyzer, packagePath, goVersion string, packageFile, importMap, factMap map[string]string, factsOnly bool, filenames, ignoreFiles, otherFiles []string) ([]diagnosticEntry, *goPackage, error) {
+func checkPackage(analyzers []*analysis.Analyzer, packagePath, goVersion string, module *analysis.Module, packageFile, importMap, factMap map[string]string, factsOnly bool, filenames, ignoreFiles, otherFiles []string) ([]diagnosticEntry, *goPackage, error) {
 	// Register fact types and establish dependencies between analyzers.
 	actions := make(map[*analysis.Analyzer]*action)
 	var visit func(a *analysis.Analyzer) *action
@@ -304,6 +336,7 @@ func checkPackage(analyzers []*analysis.Analyzer, packagePath, goVersion string,
 	}
 
 	pkg.otherFiles = otherFiles
+	pkg.module = module
 	for _, act := range actions {
 		act.pkg = pkg
 	}
@@ -487,6 +520,7 @@ func (act *action) execOnce() {
 		AllPackageFacts:   func() []analysis.PackageFact { return act.pkg.facts.AllPackageFacts(factFilter) },
 		AllObjectFacts:    func() []analysis.ObjectFact { return act.pkg.facts.AllObjectFacts(factFilter) },
 		TypesSizes:        typesSizes,
+		Module:            act.pkg.module,
 	}
 	act.pass = pass
 
@@ -558,6 +592,7 @@ func load(packagePath, goVersion string, imp *importer, filenames []string) (*go
 
 // A goPackage describes a loaded Go package.
 type goPackage struct {
+	module *analysis.Module
 	// fset provides position information for types, typesInfo, and syntax.
 	// It is set only when types is set.
 	fset *token.FileSet

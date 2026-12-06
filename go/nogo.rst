@@ -252,6 +252,12 @@ as described in the `Setup`_ section.
 Configuring analyzers
 ~~~~~~~~~~~~~~~~~~~~~
 
+For a repository containing one Go module, set the optional ``go_mod``
+attribute on ``nogo`` to the label of its ``go.mod`` file. NoGo then
+supplies ``analysis.Pass.Module`` for packages in that Bazel repository
+whose import paths are within the Go module. This metadata is separate
+from the Go SDK version.
+
 By default, ``nogo`` analyzers will emit diagnostics for all Go source files
 built by Bazel. This behavior can be changed with a JSON configuration file.
 
