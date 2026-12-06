@@ -35,6 +35,18 @@ go_test(
 )
 
 go_test(
+    name = "cgo2_test",
+    size = "small",
+    srcs = [
+        "cgo2_test.go",
+        ":builder_srcs",
+    ],
+    x_defs = {
+        "rulesGoStdlibPrefix": RULES_GO_STDLIB_PREFIX,
+    },
+)
+
+go_test(
     name = "cover_test",
     size = "small",
     srcs = [
@@ -64,6 +76,7 @@ go_test(
     size = "small",
     srcs = [
         "env.go",
+        "fips.go",
         "flags.go",
         "replicate.go",
         "stdliblist.go",
@@ -80,6 +93,15 @@ go_test(
         # name, which isn't known statically.
         "goSDKRootFileRlocationPath": "$(rlocationpath @go_default_sdk//:host_compatible_root_file)",
     },
+)
+
+go_test(
+    name = "fips_test",
+    size = "small",
+    srcs = [
+        "fips.go",
+        "fips_test.go",
+    ],
 )
 
 go_test(
@@ -144,6 +166,7 @@ filegroup(
         "env.go",
         "filter.go",
         "filter_buildid.go",
+        "fips.go",
         "flags.go",
         "generate_nogo_main.go",
         "generate_test_main.go",

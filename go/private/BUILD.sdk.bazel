@@ -24,7 +24,10 @@ filegroup(
 filegroup(
     name = "srcs",
     srcs = glob(
-        ["src/**/*"],
+        [
+            "src/**/*",
+            "lib/fips140/**",
+        ],
         allow_empty = True,
         exclude = STDLIB_SRCS_EXCLUDE,
     ),
@@ -55,12 +58,17 @@ define_sdk_repository_targets(
         "bin/go*",
         "src/**",
         "pkg/**",
-    ]) + [
+    ]) + glob(
+        ["lib/fips140/**"],
+        allow_empty = True,
+    ) + [
         ":config",
     ],
+    fips_packages = {fips_packages},
     go = "bin/go{exe}",
     go_sdk_root_file = "ROOT",
     goarch = "{goarch}",
+    gofips140 = {gofips140},
     goos = "{goos}",
     package_list_srcs = [":srcs"],
     version = "{version}",

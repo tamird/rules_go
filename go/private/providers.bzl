@@ -50,6 +50,7 @@ GoSDK = provider(
         "goos": "The host OS the SDK was built for.",
         "goarch": "The host architecture the SDK was built for.",
         "experiments": "Comma-separated Go experiments to enable via GOEXPERIMENT.",
+        "gofips140": "The GOFIPS140 mode to build with.",
         "root_file": "A file in the SDK root directory",
         "libs": ("Depset of pre-compiled .a files for the standard library " +
                  "built for the execution platform."),
@@ -60,6 +61,8 @@ GoSDK = provider(
                  "may not be included."),
         "package_list": ("A file containing a list of importable packages " +
                          "in the standard library."),
+        "fips_package_list": ("A file containing a list of the packages in " +
+                              "the GOFIPS140 snapshot, or None."),
         "tools": ("Depset of executable files in the SDK built for " +
                   "the execution platform, excluding the go binary file"),
         "go": "The go binary file",

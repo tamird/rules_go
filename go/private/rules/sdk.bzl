@@ -36,8 +36,10 @@ def _go_sdk_impl(ctx):
             goos = ctx.attr.goos,
             goarch = ctx.attr.goarch,
             experiments = ",".join(ctx.attr.experiments),
+            gofips140 = ctx.attr.gofips140,
             root_file = ctx.file.root_file,
             package_list = package_list,
+            fips_package_list = ctx.file.fips_package_list,
             libs = depset(ctx.files.libs),
             headers = depset(ctx.files.headers),
             srcs = depset(ctx.files.srcs),
@@ -62,6 +64,10 @@ go_sdk = rule(
             mandatory = False,
             doc = "Go experiments to enable via GOEXPERIMENT",
         ),
+        "gofips140": attr.string(
+            default = "off",
+            doc = "The GOFIPS140 mode to build with.",
+        ),
         "root_file": attr.label(
             mandatory = True,
             allow_single_file = True,
@@ -72,6 +78,10 @@ go_sdk = rule(
             allow_single_file = True,
             doc = ("A text file containing a list of packages in the " +
                    "standard library that may be imported."),
+        ),
+        "fips_package_list": attr.label(
+            allow_single_file = True,
+            doc = "A text file containing a list of the packages in the GOFIPS140 snapshot.",
         ),
         "libs": attr.label_list(
             # allow_files is not set to [".a"] because that wouldn't allow
@@ -120,7 +130,9 @@ go_sdk = rule(
 )
 
 def _package_list_impl(ctx):
-    _build_package_list(ctx, ctx.files.srcs, ctx.file.root_file, ctx.outputs.out)
+    _build_package_list(ctx, ctx.files.srcs, ctx.file.root_file, ctx.outputs.out, ctx.attr.fips_packages)
+    fips_content = "".join([pkg + "\n" for pkg in sorted(ctx.attr.fips_packages)])
+    ctx.actions.write(ctx.outputs.fips_out, fips_content)
     return [DefaultInfo(files = depset([ctx.outputs.out]))]
 
 package_list = rule(
@@ -135,6 +147,11 @@ package_list = rule(
             allow_single_file = True,
             doc = "A file in the SDK root directory. Used to determine GOROOT.",
         ),
+        "fips_packages": attr.string_list(
+            doc = "Import paths of the GOFIPS140 snapshot packages, e.g. " +
+                  "crypto/internal/fips140/v1.0.0-c2097c7c/aes. Empty unless " +
+                  "the SDK builds against a snapshot.",
+        ),
         "out": attr.output(
             mandatory = True,
             doc = "File to write. Must be 'packages.txt'.",
@@ -143,11 +160,15 @@ package_list = rule(
             # produces this file.
             # TODO(jayconrod): Update Gazelle and simplify this.
         ),
+        "fips_out": attr.output(
+            mandatory = True,
+            doc = "File to write with one fips_packages entry per line.",
+        ),
     },
 )
 
-def _build_package_list(ctx, srcs, root_file, out):
-    packages = {}
+def _build_package_list(ctx, srcs, root_file, out, fips_packages = []):
+    packages = {pkg: None for pkg in fips_packages}
     src_dir = root_file.dirname + "/src/"
     for src in srcs:
         pkg_src_dir = src.dirname

@@ -39,6 +39,8 @@ func stdlib(args []string) error {
 	flags.Var(&packages, "package", "Packages to build")
 	var gcflags quoteMultiFlag
 	flags.Var(&gcflags, "gcflags", "Go compiler flags")
+	var fipsPackageList string
+	flags.StringVar(&fipsPackageList, "fips_package_list", "", "The file containing the list of packages in the GOFIPS140 snapshot")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -58,7 +60,7 @@ You may need to use the flags --cpu=x64_windows --compiler=mingw-gcc.`)
 	}
 
 	// Link in the bare minimum needed to the new GOROOT
-	if err := replicate(goroot, output, replicatePaths("src", "pkg/tool", "pkg/include")); err != nil {
+	if err := replicate(goroot, output, replicatePaths(append([]string{"src", "pkg/tool", "pkg/include"}, fipsGorootPaths()...)...)); err != nil {
 		return err
 	}
 
@@ -80,8 +82,18 @@ You may need to use the flags --cpu=x64_windows --compiler=mingw-gcc.`)
 	// modules on in "auto" mode.
 	os.Setenv("GO111MODULE", "off")
 
+	// The go command unpacks a GOFIPS140 snapshot into the module cache, which
+	// is read-only without -modcacherw and could then not be removed.
+	if fipsSnapshot() {
+		modCachePath := filepath.Join(output, ".gomodcache")
+		os.Setenv("GOMODCACHE", modCachePath)
+		os.Setenv("GOFLAGS", "-modcacherw")
+		defer os.RemoveAll(modCachePath)
+	}
+
 	// Make sure we have an absolute path to the C compiler.
-	os.Setenv("CC", quotePathIfNeeded(abs(os.Getenv("CC"))))
+	cc := abs(os.Getenv("CC"))
+	os.Setenv("CC", quotePathIfNeeded(cc))
 
 	// Ensure paths are absolute.
 	absPaths := []string{}
@@ -93,7 +105,7 @@ You may need to use the flags --cpu=x64_windows --compiler=mingw-gcc.`)
 	sandboxPath := abs(".")
 
 	// Strip path prefix from source files in debug information.
-	os.Setenv("CGO_CFLAGS", os.Getenv("CGO_CFLAGS")+" "+strings.Join(defaultCFlags(output), " "))
+	os.Setenv("CGO_CFLAGS", os.Getenv("CGO_CFLAGS")+" "+strings.Join(defaultCFlags(output, cc), " "))
 	os.Setenv("CGO_LDFLAGS", os.Getenv("CGO_LDFLAGS")+" "+strings.Join(defaultLdFlags(), " "))
 
 	// Allow flags in CGO_LDFLAGS that wouldn't pass the security check.
@@ -120,18 +132,18 @@ You may need to use the flags --cpu=x64_windows --compiler=mingw-gcc.`)
 	// creating reproducible builds because the build ids are hashed from
 	// CGO_CFLAGS, which frequently contains absolute paths. As a workaround,
 	// we strip the build ids, since they won't be used after this.
-	installArgs := goenv.goCmd("install", "-toolexec", abs(os.Args[0])+" filterbuildid")
+	buildFlags := []string{"-toolexec", abs(os.Args[0]) + " filterbuildid"}
 	if len(build.Default.BuildTags) > 0 {
-		installArgs = append(installArgs, "-tags", strings.Join(build.Default.BuildTags, ","))
+		buildFlags = append(buildFlags, "-tags", strings.Join(build.Default.BuildTags, ","))
 	}
 
 	ldflags := []string{"-trimpath", sandboxPath}
 	asmflags := []string{"-trimpath", output}
 	if *race {
-		installArgs = append(installArgs, "-race")
+		buildFlags = append(buildFlags, "-race")
 	}
 	if *msan {
-		installArgs = append(installArgs, "-msan")
+		buildFlags = append(buildFlags, "-msan")
 	}
 	if *pgoprofile != "" {
 		gcflags = append(gcflags, "-pgoprofile=" + abs(*pgoprofile))
@@ -147,17 +159,59 @@ You may need to use the flags --cpu=x64_windows --compiler=mingw-gcc.`)
 		asmflags = append(asmflags, "-dynlink")
 	}
 
-	installArgs = append(installArgs, "-gcflags=all="+strings.Join(gcflags, " "))
-	installArgs = append(installArgs, "-ldflags=all="+strings.Join(ldflags, " "))
-	installArgs = append(installArgs, "-asmflags=all="+strings.Join(asmflags, " "))
+	buildFlags = append(buildFlags, "-gcflags=all="+strings.Join(gcflags, " "))
+	buildFlags = append(buildFlags, "-ldflags=all="+strings.Join(ldflags, " "))
+	buildFlags = append(buildFlags, "-asmflags=all="+strings.Join(asmflags, " "))
 
 	if err := absCCCompiler(cgoEnvVars, cgoAbsEnvFlags); err != nil {
 		return fmt.Errorf("error modifying cgo environment to absolute path: %v", err)
 	}
 
+	installArgs := goenv.goCmd("install")
+	installArgs = append(installArgs, buildFlags...)
 	installArgs = append(installArgs, packages...)
 	if err := goenv.runCommand(installArgs); err != nil {
 		return err
+	}
+	if fipsSnapshot() {
+		return installFIPSSnapshotArchives(goenv, output, buildFlags, *race, *msan, fipsPackageList)
+	}
+	return nil
+}
+
+// installFIPSSnapshotArchives places the archives of the GOFIPS140 snapshot
+// packages into goroot/pkg. "go install std" compiles them but leaves them in
+// the build cache (golang/go#76225), where the linker cannot find them.
+// Building each one with the flags "go install std" used is a cache hit that
+// copies the archive out.
+func installFIPSSnapshotArchives(goenv *env, goroot string, buildFlags []string, race, msan bool, packageListPath string) error {
+	pkgs, err := readFIPSPackageList(packageListPath)
+	if err != nil {
+		return err
+	}
+	if len(pkgs) == 0 {
+		return fmt.Errorf("GOFIPS140=%s: %s lists no snapshot packages", os.Getenv("GOFIPS140"), packageListPath)
+	}
+	platform := os.Getenv("GOOS") + "_" + os.Getenv("GOARCH")
+	if race {
+		platform += "_race"
+	} else if msan {
+		platform += "_msan"
+	}
+	for _, pkg := range pkgs {
+		dst := filepath.Join(goroot, "pkg", platform, filepath.FromSlash(pkg)+".a")
+		if _, err := os.Stat(dst); err == nil {
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0o777); err != nil {
+			return err
+		}
+		buildArgs := goenv.goCmd("build")
+		buildArgs = append(buildArgs, buildFlags...)
+		buildArgs = append(buildArgs, "-o", dst, pkg)
+		if err := goenv.runCommand(buildArgs); err != nil {
+			return err
+		}
 	}
 	return nil
 }

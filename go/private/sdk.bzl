@@ -19,11 +19,13 @@ load("//go/private:platforms.bzl", "GOARCH_CONSTRAINTS", "GOOS_CONSTRAINTS")
 
 MIN_SUPPORTED_VERSION = (1, 20, 0)
 
+GOFIPS140_DOC = "EXPERIMENTAL: The GOFIPS140 mode to build with: 'off', 'latest', a snapshot in the SDK's lib/fips140 such as 'v1.0.0' or 'certified', or 'auto' to use the GOFIPS140 set in the SDK's go.env."
+
 def _go_host_sdk_impl(ctx):
     goroot = _detect_host_sdk(ctx)
     platform = _detect_sdk_platform(ctx, goroot)
     version = _detect_sdk_version(ctx, goroot)
-    _sdk_build_file(ctx, platform, version, experiments = ctx.attr.experiments)
+    _sdk_build_file(ctx, platform, version, experiments = ctx.attr.experiments, goroot = goroot, gofips140 = ctx.attr.gofips140)
     _local_sdk(ctx, goroot)
 
 go_host_sdk_rule = repository_rule(
@@ -33,6 +35,10 @@ go_host_sdk_rule = repository_rule(
         "version": attr.string(),
         "experiments": attr.string_list(
             doc = "Go experiments to enable via GOEXPERIMENT",
+        ),
+        "gofips140": attr.string(
+            default = "off",
+            doc = GOFIPS140_DOC,
         ),
         "_sdk_build_file": attr.label(
             default = Label("//go/private:BUILD.sdk.bazel"),
@@ -63,6 +69,10 @@ def _go_download_sdk_impl(ctx):
             fail("goos set but goarch not set")
         goos, goarch = ctx.attr.goos, ctx.attr.goarch
     platform = goos + "_" + goarch
+
+    # The bootstrap SDK build file does not pass GOFIPS140 on to the toolchain.
+    if ctx.attr.gofips140 != "off" and ctx.attr.experimental_build_compiler_from_source:
+        fail("gofips140 = '{}' is not supported together with experimental_build_compiler_from_source".format(ctx.attr.gofips140))
 
     version = ctx.attr.version
     sdks = ctx.attr.sdks
@@ -109,7 +119,7 @@ def _go_download_sdk_impl(ctx):
     sdk_build_file_override = ctx.attr._bootstrap_sdk_build_file if ctx.attr.experimental_build_compiler_from_source else None
 
     detected_version = _detect_sdk_version(ctx, ".")
-    _sdk_build_file(ctx, platform, detected_version, experiments = ctx.attr.experiments, sdk_build_file_override = sdk_build_file_override)
+    _sdk_build_file(ctx, platform, detected_version, experiments = ctx.attr.experiments, goroot = ".", gofips140 = ctx.attr.gofips140, sdk_build_file_override = sdk_build_file_override)
 
     if not ctx.attr.sdks and not ctx.attr.version:
         # Returning this makes Bazel print a message that 'version' must be
@@ -123,6 +133,7 @@ def _go_download_sdk_impl(ctx):
             "version": version,
             "strip_prefix": ctx.attr.strip_prefix,
             "experimental_build_compiler_from_source": ctx.attr.experimental_build_compiler_from_source,
+            "gofips140": ctx.attr.gofips140,
         }
 
     if hasattr(ctx, "repo_metadata"):
@@ -138,6 +149,10 @@ go_download_sdk_rule = repository_rule(
         "sdks": attr.string_list_dict(),
         "experiments": attr.string_list(
             doc = "Go experiments to enable via GOEXPERIMENT",
+        ),
+        "gofips140": attr.string(
+            default = "off",
+            doc = GOFIPS140_DOC,
         ),
         "urls": attr.string_list(default = ["https://dl.google.com/go/{}"]),
         "version": attr.string(),
@@ -260,7 +275,7 @@ def go_toolchains_build_file_content(
         fail("all lists must have the same length")
 
     loads = [
-        """load("@io_bazel_rules_go//go/private:go_toolchain.bzl", "declare_bazel_toolchains")""",
+        """load("@io_bazel_rules_go//go/private:bazel_toolchains.bzl", "declare_bazel_toolchains")""",
     ]
     chunks = [
         """package(default_visibility = ["//visibility:public"])""",
@@ -336,7 +351,7 @@ def _go_local_sdk_impl(ctx):
     goroot = ctx.attr.path
     platform = _detect_sdk_platform(ctx, goroot)
     version = _detect_sdk_version(ctx, goroot)
-    _sdk_build_file(ctx, platform, version, ctx.attr.experiments)
+    _sdk_build_file(ctx, platform, version, ctx.attr.experiments, goroot = goroot, gofips140 = ctx.attr.gofips140)
     _local_sdk(ctx, goroot)
 
 _go_local_sdk = repository_rule(
@@ -346,6 +361,10 @@ _go_local_sdk = repository_rule(
         "version": attr.string(),
         "experiments": attr.string_list(
             doc = "Go experiments to enable via GOEXPERIMENT",
+        ),
+        "gofips140": attr.string(
+            default = "off",
+            doc = GOFIPS140_DOC,
         ),
         "_sdk_build_file": attr.label(
             default = Label("//go/private:BUILD.sdk.bazel"),
@@ -382,7 +401,7 @@ def _go_wrap_sdk_impl(ctx):
     goroot = str(ctx.path(root_file).dirname)
     platform = _detect_sdk_platform(ctx, goroot)
     version = _detect_sdk_version(ctx, goroot)
-    _sdk_build_file(ctx, platform, version, ctx.attr.experiments)
+    _sdk_build_file(ctx, platform, version, ctx.attr.experiments, goroot = goroot, gofips140 = ctx.attr.gofips140)
     _local_sdk(ctx, goroot)
 
 go_wrap_sdk_rule = repository_rule(
@@ -399,6 +418,10 @@ go_wrap_sdk_rule = repository_rule(
         "version": attr.string(),
         "experiments": attr.string_list(
             doc = "Go experiments to enable via GOEXPERIMENT",
+        ),
+        "gofips140": attr.string(
+            default = "off",
+            doc = GOFIPS140_DOC,
         ),
         "_sdk_build_file": attr.label(
             default = Label("//go/private:BUILD.sdk.bazel"),
@@ -443,7 +466,101 @@ def _local_sdk(ctx, path):
             continue
         ctx.symlink(entry, entry.basename)
 
-def _sdk_build_file(ctx, platform, version, experiments, sdk_build_file_override = None):
+# Starlark has no recursion or while loops, so the snapshot walk is a bounded
+# for loop over an explicit stack. A snapshot has fewer than 100 directories.
+_FIPS_WALK_MAX_VISITS = 10000
+
+def fips_snapshot_import_paths(go_files, version):
+    """Maps GOFIPS140 snapshot source files to package import paths.
+
+    Args:
+        go_files: paths of .go files relative to the snapshot root, e.g.
+            "aes/gcm/gcm_asm.go".
+        version: the snapshot version, e.g. "v1.0.0-c2097c7c".
+
+    Returns:
+        The sorted import paths of the packages containing those files, e.g.
+        ["crypto/internal/fips140/v1.0.0-c2097c7c/aes/gcm"].
+    """
+    prefix = "crypto/internal/fips140/" + version
+    packages = {}
+    for path in go_files:
+        pkg_dir, _, _ = path.rpartition("/")
+        packages[prefix + "/" + pkg_dir if pkg_dir else prefix] = None
+    return sorted(packages.keys())
+
+def _fips_snapshot_go_files(root):
+    go_files = []
+    stack = [(root, "")]
+    for _ in range(_FIPS_WALK_MAX_VISITS):
+        if not stack:
+            break
+        cur, rel = stack.pop()
+        for entry in cur.readdir():
+            entry_rel = rel + "/" + entry.basename if rel else entry.basename
+            if entry.is_dir:
+                stack.append((entry, entry_rel))
+            elif entry.basename.endswith(".go") and not entry.basename.endswith("_test.go"):
+                go_files.append(entry_rel)
+    if stack:
+        fail("GOFIPS140 snapshot under {} has more than {} directories".format(root, _FIPS_WALK_MAX_VISITS))
+    return go_files
+
+def _fips_snapshot_packages(ctx, goroot, gofips140):
+    """Lists the packages of the GOFIPS140 snapshot in lib/fips140.
+
+    A zip cannot be read during analysis, so this is done while fetching the
+    SDK and the result is written into the generated BUILD file.
+    """
+    lib_dir = "{}/lib/fips140".format(goroot)
+
+    # lib/fips140/<alias>.txt maps an alias such as "certified" or "v1.0.0" to
+    # a snapshot version such as "v1.0.0-c2097c7c".
+    alias_file = ctx.path("{}/{}.txt".format(lib_dir, gofips140))
+    version = ctx.read(alias_file).strip() if alias_file.exists else gofips140
+
+    zip_path = ctx.path("{}/{}.zip".format(lib_dir, version))
+    if not zip_path.exists:
+        fail("gofips140 = '{}' is not a snapshot or an alias in the SDK: {} does not exist".format(gofips140, zip_path))
+
+    # The zip holds golang.org/fips140@<version>/fips140/<version>/<pkg>/<file>.go,
+    # which is the package crypto/internal/fips140/<version>/<pkg>.
+    tmp = "_fips140_snapshot"
+    ctx.extract(archive = zip_path, output = tmp)
+    root = ctx.path("{}/golang.org/fips140@{}/fips140/{}".format(tmp, version, version))
+    go_files = _fips_snapshot_go_files(root) if root.exists else []
+    ctx.delete(tmp)
+    if not go_files:
+        fail("gofips140 = '{}': found no Go sources in {}".format(gofips140, zip_path))
+    return fips_snapshot_import_paths(go_files, version)
+
+def go_env_value(content, key):
+    """Returns the value the content of a go.env file sets for key, or None.
+
+    As in the go command, a line is either KEY=VALUE or ignored, and the first
+    assignment wins.
+    """
+    for line in content.splitlines():
+        k, sep, v = line.partition("=")
+        if sep and k == key:
+            return v
+    return None
+
+def _sdk_build_file(ctx, platform, version, experiments, goroot, gofips140 = "off", sdk_build_file_override = None):
+    # Vendor FIPS SDKs enable GOFIPS140 in $GOROOT/go.env, which only the go
+    # command reads.
+    if gofips140 == "auto":
+        go_env = ctx.path("{}/go.env".format(goroot))
+        gofips140 = (go_env_value(ctx.read(go_env), "GOFIPS140") if go_env.exists else None) or "off"
+
+    parsed_version = parse_version(version)
+    if gofips140 != "off" and parsed_version and parsed_version[:2] < (1, 24):
+        fail("gofips140 = '{}' requires Go 1.24 or later, but the SDK version is {}".format(gofips140, version))
+
+    fips_packages = []
+    if gofips140 not in ("off", "latest"):
+        fips_packages = _fips_snapshot_packages(ctx, goroot, gofips140)
+
     ctx.file("ROOT")
     goos, _, goarch = platform.partition("_")
 
@@ -457,6 +574,8 @@ def _sdk_build_file(ctx, platform, version, experiments, sdk_build_file_override
             "{exe}": ".exe" if goos == "windows" else "",
             "{version}": version,
             "{experiments}": repr(experiments),
+            "{gofips140}": repr(gofips140),
+            "{fips_packages}": repr(fips_packages),
             "{exec_compatible_with}": repr([
                 GOARCH_CONSTRAINTS[goarch],
                 GOOS_CONSTRAINTS[goos],
