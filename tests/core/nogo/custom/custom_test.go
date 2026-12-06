@@ -42,6 +42,7 @@ nogo(
         ":cgogen",
         ":panicalyzer",
     ],
+    include_package_archive = True,
     # config = "",
     visibility = ["//visibility:public"],
 )
@@ -159,7 +160,10 @@ go_library(
 package importfmt
 
 import (
+	"fmt"
 	"go/ast"
+	"os"
+	"strings"
 
 	"golang.org/x/tools/go/analysis"
 )
@@ -173,6 +177,15 @@ var Analyzer = &analysis.Analyzer{
 }
 
 func run(pass *analysis.Pass) (interface{}, error) {
+	if pass.Pkg.Path() == "noerrors" {
+		archive, err := os.ReadFile(os.Getenv("GO_NOGO_PACKAGE_ARCHIVE"))
+		if err != nil {
+			return nil, err
+		}
+		if !strings.HasPrefix(string(archive), "!<arch>\n") {
+			return nil, fmt.Errorf("package archive has an invalid header")
+		}
+	}
 	for _, f := range pass.Files {
 		// TODO(samueltan): use package inspector once the latest golang.org/x/tools
 		// changes are pulled into this branch  (see #1755).

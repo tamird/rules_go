@@ -77,6 +77,7 @@ load(
     "GoInfo",
     "GoStdLib",
     "INFERRED_PATH",
+    "NogoArchiveInput",
     "get_archive",
     "get_source",
 )
@@ -806,6 +807,11 @@ def go_context(
         pathtype = pathtype,
         cgo_tools = cgo_tools,
         nogo = ctx.attr._nogo[DefaultInfo].files_to_run if hasattr(ctx.attr, "_nogo") else None,
+        nogo_include_package_archive = (
+            hasattr(ctx.attr, "_nogo") and
+            NogoArchiveInput in ctx.attr._nogo and
+            ctx.attr._nogo[NogoArchiveInput].include
+        ),
         coverdata = go_context_info.coverdata if go_context_info else None,
         coverage_enabled = ctx.configuration.coverage_enabled,
         coverage_instrumented = ctx.coverage_instrumented(),

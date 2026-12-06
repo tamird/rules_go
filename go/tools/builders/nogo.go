@@ -24,7 +24,7 @@ func nogo(args []string) error {
 	var deps, facts archiveMultiFlag
 	var importPath, packagePath, nogoPath, packageListPath, goVersion string
 	var testFilter string
-	var outFactsPath, outPath string
+	var outFactsPath, outPath, packageArchive string
 	var coverMode string
 	var factsOnly bool
 	fs.Var(&unfilteredSrcs, "src", ".go, .c, .cc, .m, .mm, .s, or .S file to be filtered and checked")
@@ -41,6 +41,7 @@ func nogo(args []string) error {
 	fs.StringVar(&nogoPath, "nogo", "", "The nogo binary")
 	fs.StringVar(&goVersion, "go_version", "", "The SDK Go version to forward to nogo, without the leading 'go' prefix (for example 1.24.3).")
 	fs.StringVar(&outFactsPath, "out_facts", "", "The file to emit serialized nogo facts to")
+	fs.StringVar(&packageArchive, "package_archive", "", "The compiled archive for the analyzed package")
 	fs.StringVar(&outPath, "out", "", "The path of the directory to emit logs and fixes into")
 
 	if err := fs.Parse(args); err != nil {
@@ -86,10 +87,19 @@ func nogo(args []string) error {
 		return err
 	}
 
-	return runNogo(workDir, nogoPath, goSrcs, ignoreSrcs, facts, factsOnly, importPath, importcfgPath, goVersion, outFactsPath, outPath)
+	return runNogo(
+		workDir, nogoPath, goSrcs, ignoreSrcs, facts, factsOnly,
+		importPath, importcfgPath, goVersion, outFactsPath, outPath, packageArchive,
+	)
 }
 
-func runNogo(workDir string, nogoPath string, srcs, ignores []string, facts []archive, factsOnly bool, packagePath, importcfgPath, goVersion, outFactsPath, outDirPath string) error {
+func runNogo(
+	workDir, nogoPath string,
+	srcs, ignores []string,
+	facts []archive,
+	factsOnly bool,
+	packagePath, importcfgPath, goVersion, outFactsPath, outDirPath, packageArchive string,
+) error {
 	if len(srcs) == 0 {
 		// emit_compilepkg expects a nogo facts file, even if it's empty.
 		err := os.WriteFile(outFactsPath, nil, 0o666)
@@ -124,6 +134,9 @@ func runNogo(workDir string, nogoPath string, srcs, ignores []string, facts []ar
 	}
 
 	cmd := exec.Command(args[0], "-param="+paramsFile)
+	if packageArchive != "" {
+		cmd.Env = append(cmd.Environ(), "GO_NOGO_PACKAGE_ARCHIVE="+packageArchive)
+	}
 	out := &bytes.Buffer{}
 	cmd.Stdout, cmd.Stderr = out, out
 	err := cmd.Run()
