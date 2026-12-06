@@ -42,6 +42,7 @@ nogo(
         ":cgogen",
         ":panicalyzer",
     ],
+    include_package_archive = True,
     # config = "",
     visibility = ["//visibility:public"],
 )
@@ -177,6 +178,7 @@ import (
 	"go/ast"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"golang.org/x/tools/go/analysis"
 )
@@ -189,10 +191,11 @@ var Analyzer = &analysis.Analyzer{
 	Doc:  doc,
 }
 
-var stdlibDir string
+var stdlibDir, packageArchive string
 
 func init() {
 	Analyzer.Flags.StringVar(&stdlibDir, "stdlib-dir", "", "target SDK archive directory")
+	Analyzer.Flags.StringVar(&packageArchive, "package-archive", "", "compiled package archive")
 }
 
 func run(pass *analysis.Pass) (interface{}, error) {
@@ -223,6 +226,15 @@ func run(pass *analysis.Pass) (interface{}, error) {
 		pass.Reportf(f.LineStart(4), "trailing assembly exception")
 	}
 
+	if pass.Pkg.Path() == "noerrors" {
+		archive, err := os.ReadFile(packageArchive)
+		if err != nil {
+			return nil, err
+		}
+		if !strings.HasPrefix(string(archive), "!<arch>\n") {
+			return nil, fmt.Errorf("package archive has an invalid header")
+		}
+	}
 	for _, f := range pass.Files {
 		// TODO(samueltan): use package inspector once the latest golang.org/x/tools
 		// changes are pulled into this branch  (see #1755).
@@ -452,7 +464,8 @@ func run(pass *analysis.Pass) (interface{}, error) {
   "foofuncname": {
     "description": "no exemptions since we know this check is 100% accurate",
     "analyzer_flags": {
-      "stdlib-dir": "${stdlib_dir}"
+      "stdlib-dir": "${stdlib_dir}",
+      "package-archive": "${package_archive}"
     }
   },
   "visibility": {

@@ -28,6 +28,8 @@ GoArchiveData = provider()
 # The compiled form of GoInfo, with everything needed to link it into a binary.
 # This is a configuration specific provider.
 # See go/providers.rst#GoArchive for full documentation.
+NogoArchiveInput = provider(fields = {"include": "Whether analysis needs the compiled package archive."})
+
 GoArchive = provider(fields = [
     "_buildinfo_link_inputs",
     "_headers",
