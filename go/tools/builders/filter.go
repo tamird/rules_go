@@ -64,6 +64,8 @@ type fileEmbed struct {
 
 type archiveSrcs struct {
 	goSrcs, cSrcs, cxxSrcs, objcSrcs, objcxxSrcs, sSrcs, hSrcs, sysoSrcs []fileInfo
+
+	excludedFiles []string
 }
 
 // filterAndSplitFiles filters files using build constraints and collates
@@ -80,6 +82,7 @@ func filterAndSplitFiles(fileNames []string) (archiveSrcs, error) {
 			packageContainsCgo = true
 		}
 		if !src.matched {
+			res.excludedFiles = append(res.excludedFiles, src.filename)
 			continue
 		}
 		var srcs *[]fileInfo

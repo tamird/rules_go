@@ -122,7 +122,7 @@ go_library(
 
 go_library(
     name = "no_errors",
-    srcs = ["no_errors.go", "fixture.s", "excluded.s"],
+    srcs = ["no_errors.go", "fixture.s", "excluded.s", "excluded.go"],
     importpath = "noerrors",
     deps = [":dep"],
 )
@@ -160,6 +160,11 @@ go_library(
 
 // This file is excluded by build constraints.
 
+-- excluded.go --
+//go:build nogo_fixture_never_enabled
+
+package noerrors
+
 -- foofuncname.go --
 // foofuncname checks for functions named "Foo".
 // It has the same package name as another check to test the checks with
@@ -170,6 +175,7 @@ import (
 	"fmt"
 	"go/ast"
 	"path/filepath"
+	"strings"
 
 	"golang.org/x/tools/go/analysis"
 )
@@ -183,8 +189,33 @@ var Analyzer = &analysis.Analyzer{
 }
 
 func run(pass *analysis.Pass) (interface{}, error) {
-	if pass.Pkg.Path() == "noerrors" && (len(pass.OtherFiles) != 1 || filepath.Base(pass.OtherFiles[0]) != "fixture.s") {
-		return nil, fmt.Errorf("OtherFiles = %v, want fixture.s only", pass.OtherFiles)
+	if pass.Pkg.Path() == "noerrors" {
+		if len(pass.OtherFiles) != 1 || filepath.Base(pass.OtherFiles[0]) != "fixture.s" {
+			return nil, fmt.Errorf("OtherFiles = %v, want fixture.s only", pass.OtherFiles)
+		}
+		if len(pass.IgnoredFiles) != 2 {
+			return nil, fmt.Errorf("IgnoredFiles = %v, want excluded.go and excluded.s", pass.IgnoredFiles)
+		}
+		for _, filename := range pass.IgnoredFiles {
+			switch filepath.Base(filename) {
+			case "excluded.go", "excluded.s":
+			default:
+				return nil, fmt.Errorf("unexpected ignored source %q", filename)
+			}
+		}
+		if pass.ReadFile == nil {
+			return nil, fmt.Errorf("ReadFile is missing")
+		}
+		goFile := pass.Fset.File(pass.Files[0].Pos()).Name()
+		filenames := append([]string{goFile, pass.OtherFiles[0]}, pass.IgnoredFiles...)
+		for _, filename := range filenames {
+			if data, err := pass.ReadFile(filename); err != nil || len(data) == 0 {
+				return nil, fmt.Errorf("ReadFile(%q) = %d bytes, %v; want source contents", filename, len(data), err)
+			}
+		}
+		if _, err := pass.ReadFile("BUILD.bazel"); err == nil || !strings.Contains(err.Error(), "is not a source file") {
+			return nil, fmt.Errorf("ReadFile accepted a path outside the package source list: %v", err)
+		}
 	}
 	for _, f := range pass.Files {
 		// TODO(samueltan): use package inspector once the latest golang.org/x/tools
