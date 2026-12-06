@@ -122,7 +122,7 @@ go_library(
 
 go_library(
     name = "no_errors",
-    srcs = ["no_errors.go", "fixture.s", "excluded.s"],
+    srcs = ["no_errors.go", "fixture.s", "excluded.s", "excluded.go"],
     importpath = "noerrors",
     deps = [":dep"],
 )
@@ -160,6 +160,11 @@ go_library(
 
 // This file is excluded by build constraints.
 
+-- excluded.go --
+//go:build nogo_fixture_never_enabled
+
+package noerrors
+
 -- foofuncname.go --
 // foofuncname checks for functions named "Foo".
 // It has the same package name as another check to test the checks with
@@ -183,8 +188,24 @@ var Analyzer = &analysis.Analyzer{
 }
 
 func run(pass *analysis.Pass) (interface{}, error) {
-	if pass.Pkg.Path() == "noerrors" && (len(pass.OtherFiles) != 1 || filepath.Base(pass.OtherFiles[0]) != "fixture.s") {
-		return nil, fmt.Errorf("OtherFiles = %v, want fixture.s only", pass.OtherFiles)
+	if pass.Pkg.Path() == "noerrors" {
+		if len(pass.OtherFiles) != 1 || filepath.Base(pass.OtherFiles[0]) != "fixture.s" {
+			return nil, fmt.Errorf("OtherFiles = %v, want fixture.s only", pass.OtherFiles)
+		}
+		want := map[string]bool{"excluded.go": true, "excluded.s": true}
+		for _, filename := range pass.IgnoredFiles {
+			name := filepath.Base(filename)
+			if !want[name] {
+				return nil, fmt.Errorf("unexpected ignored source %q", filename)
+			}
+			delete(want, name)
+			if data, err := pass.ReadFile(filename); err != nil || len(data) == 0 {
+				return nil, fmt.Errorf("ReadFile(%q) = %d bytes, %v; want source contents", filename, len(data), err)
+			}
+		}
+		if len(want) != 0 {
+			return nil, fmt.Errorf("missing ignored sources in %v", pass.IgnoredFiles)
+		}
 	}
 	for _, f := range pass.Files {
 		// TODO(samueltan): use package inspector once the latest golang.org/x/tools

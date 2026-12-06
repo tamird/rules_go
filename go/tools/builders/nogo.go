@@ -92,10 +92,10 @@ func nogo(args []string) error {
 			otherFiles = append(otherFiles, file.filename)
 		}
 	}
-	return runNogo(workDir, nogoPath, goSrcs, otherFiles, ignoreSrcs, facts, factsOnly, importPath, importcfgPath, goVersion, outFactsPath, outPath)
+	return runNogo(workDir, nogoPath, goSrcs, otherFiles, srcs.excludedFiles, ignoreSrcs, facts, factsOnly, importPath, importcfgPath, goVersion, outFactsPath, outPath)
 }
 
-func runNogo(workDir string, nogoPath string, srcs, otherFiles, ignores []string, facts []archive, factsOnly bool, packagePath, importcfgPath, goVersion, outFactsPath, outDirPath string) error {
+func runNogo(workDir string, nogoPath string, srcs, otherFiles, excludedFiles, ignores []string, facts []archive, factsOnly bool, packagePath, importcfgPath, goVersion, outFactsPath, outDirPath string) error {
 	if len(srcs) == 0 {
 		// emit_compilepkg expects a nogo facts file, even if it's empty.
 		err := os.WriteFile(outFactsPath, nil, 0o666)
@@ -124,6 +124,9 @@ func runNogo(workDir string, nogoPath string, srcs, otherFiles, ignores []string
 	}
 	for _, file := range otherFiles {
 		args = append(args, "-other_file", file)
+	}
+	for _, file := range excludedFiles {
+		args = append(args, "-excluded_file", file)
 	}
 	args = append(args, srcs...)
 

@@ -80,9 +80,10 @@ func run(args []string) (error, int) {
 	packagePath := flags.String("p", "", "The package path (importmap) of the package being compiled")
 	xPath := flags.String("x", "", "The archive file where serialized facts should be written")
 	nogoFixDir := flags.String("fix_dir", "", "The path of the directory to store the nogo fixes in")
-	var ignores, otherFiles multiFlag
+	var ignores, otherFiles, excludedFiles multiFlag
 	flags.Var(&ignores, "ignore", "Names of files to ignore")
 	flags.Var(&otherFiles, "other_file", "Names of declared non-Go sources")
+	flags.Var(&excludedFiles, "excluded_file", "Names of declared sources excluded by build constraints")
 	flags.Parse(args)
 	srcs := flags.Args()
 
@@ -93,7 +94,7 @@ func run(args []string) (error, int) {
 
 	normalizedGoVersion := normalizeGoVersion(*goVersion)
 
-	diagnostics, pkg, err := checkPackage(analyzers, *packagePath, normalizedGoVersion, packageFile, importMap, factMap, *factsOnly, srcs, ignores, otherFiles)
+	diagnostics, pkg, err := checkPackage(analyzers, *packagePath, normalizedGoVersion, packageFile, importMap, factMap, *factsOnly, srcs, ignores, otherFiles, excludedFiles)
 	if err != nil {
 		return fmt.Errorf("error running analyzers: %v", err), nogoError
 	}
@@ -233,7 +234,7 @@ func setAnalyzerFlags(a *analysis.Analyzer, flags map[string]string) error {
 // It returns an empty string if no source code diagnostics need to be printed.
 //
 // This implementation was adapted from that of golang.org/x/tools/go/checker/internal/checker.
-func checkPackage(analyzers []*analysis.Analyzer, packagePath, goVersion string, packageFile, importMap, factMap map[string]string, factsOnly bool, filenames, ignoreFiles, otherFiles []string) ([]diagnosticEntry, *goPackage, error) {
+func checkPackage(analyzers []*analysis.Analyzer, packagePath, goVersion string, packageFile, importMap, factMap map[string]string, factsOnly bool, filenames, ignoreFiles, otherFiles, excludedFiles []string) ([]diagnosticEntry, *goPackage, error) {
 	// Register fact types and establish dependencies between analyzers.
 	actions := make(map[*analysis.Analyzer]*action)
 	var visit func(a *analysis.Analyzer) *action
@@ -304,6 +305,7 @@ func checkPackage(analyzers []*analysis.Analyzer, packagePath, goVersion string,
 	}
 
 	pkg.otherFiles = otherFiles
+	pkg.excludedFiles = excludedFiles
 	for _, act := range actions {
 		act.pkg = pkg
 	}
@@ -476,6 +478,7 @@ func (act *action) execOnce() {
 		Fset:              act.pkg.fset,
 		Files:             act.pkg.syntax,
 		OtherFiles:        act.pkg.otherFiles,
+		IgnoredFiles:      act.pkg.excludedFiles,
 		Pkg:               act.pkg.types,
 		TypesInfo:         act.pkg.typesInfo,
 		ResultOf:          inputs,
@@ -593,6 +596,8 @@ type goPackage struct {
 	syntax []*ast.File
 	// otherFiles are non-Go sources selected by the build constraints.
 	otherFiles []string
+	// excludedFiles are declared sources rejected by the build constraints.
+	excludedFiles []string
 	// ignoredFiles may be read by analyzers, but their diagnostics are hidden.
 	ignoredFiles map[string]struct{}
 	// types provides type information for the package.
