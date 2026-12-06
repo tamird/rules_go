@@ -296,6 +296,13 @@ An analyzer flag configured with the value ``${stdlib_dir}`` receives the direct
 containing the target Go standard library archives. The compiler install suffix
 selects the archives for the target architecture and build mode.
 
+An analyzer flag configured with ``${package_archive}`` receives the compiled
+archive for the package being analyzed. Set ``include_package_archive = True``
+on the ``nogo`` target when an analyzer needs compiled instructions. This makes
+the compiler's output an input to the NoGo action, so Bazel runs that action
+after compilation succeeds. With the option disabled, source-only analysis can
+report diagnostics even if compilation fails.
+
 Use ``_base`` to set default ``only_files`` and ``exclude_files`` filters for all analyzers.
 Set ``analyzer_flags`` under the name of the analyzer that receives them.
 

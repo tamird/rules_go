@@ -77,6 +77,7 @@ func run(args []string) (error, int) {
 	factsOnly := flags.Bool("facts_only", false, "If true, only facts are emitted, no analyzers are run")
 	importcfg := flags.String("importcfg", "", "The import configuration file")
 	stdlibDir := flags.String("stdlib_dir", "", "The directory containing the target SDK archives")
+	packageArchive := flags.String("package_archive", "", "The compiled archive of the package being analyzed")
 	goVersion := flags.String("go_version", "", "The SDK Go version from rules_go, without the leading 'go' prefix (for example 1.24.3); nogo normalizes it for go/types")
 	packagePath := flags.String("p", "", "The package path (importmap) of the package being compiled")
 	xPath := flags.String("x", "", "The archive file where serialized facts should be written")
@@ -96,7 +97,10 @@ func run(args []string) (error, int) {
 
 	diagnostics, pkg, err := checkPackage(
 		analyzers, *packagePath, normalizedGoVersion,
-		map[string]string{"${stdlib_dir}": *stdlibDir},
+		map[string]string{
+			"${stdlib_dir}":      *stdlibDir,
+			"${package_archive}": *packageArchive,
+		},
 		packageFile, importMap, factMap, *factsOnly, srcs, ignores, otherFiles,
 	)
 	if err != nil {
