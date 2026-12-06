@@ -622,9 +622,12 @@ func checkAnalysisResults(actions []*action, pkg *goPackage) ([]diagnosticEntry,
 			if actionConfig.excludeFiles != nil {
 				currentConfig.excludeFiles = actionConfig.excludeFiles
 			}
+			if actionConfig.excludeDiagnostics != nil {
+				currentConfig.excludeDiagnostics = actionConfig.excludeDiagnostics
+			}
 		}
 
-		if currentConfig.onlyFiles == nil && currentConfig.excludeFiles == nil {
+		if currentConfig.onlyFiles == nil && currentConfig.excludeFiles == nil && len(currentConfig.excludeDiagnostics) == 0 {
 			for _, diag := range act.diagnostics {
 				diagnostics = append(diagnostics, diagnosticEntry{Diagnostic: diag, analyzerName: act.a.Name})
 			}
@@ -664,6 +667,14 @@ func checkAnalysisResults(actions []*action, pkg *goPackage) ([]diagnosticEntry,
 				}
 			}
 			if include {
+				for _, filter := range currentConfig.excludeDiagnostics {
+					if filter.file.MatchString(filename) && filter.message.MatchString(d.Message) {
+						include = false
+						break
+					}
+				}
+			}
+			if include {
 				diagnostics = append(diagnostics, diagnosticEntry{Diagnostic: d, analyzerName: act.a.Name})
 			}
 		}
@@ -689,7 +700,12 @@ func checkAnalysisResults(actions []*action, pkg *goPackage) ([]diagnosticEntry,
 	return diagnostics, errors.New(errMsg.String())
 }
 
-// config determines which source files an analyzer will emit diagnostics for.
+type diagnosticFilter struct {
+	file    *regexp.Regexp
+	message *regexp.Regexp
+}
+
+// config determines which diagnostics an analyzer will emit.
 // config values are generated in another file that is compiled with
 // nogo_main.go by the nogo rule.
 type config struct {
@@ -701,6 +717,9 @@ type config struct {
 	// excludeFiles is a list of regular expressions that match files that an
 	// analyzer will not emit diagnostics for.
 	excludeFiles []*regexp.Regexp
+
+	// Both expressions must match before a diagnostic is suppressed.
+	excludeDiagnostics []diagnosticFilter
 
 	// analyzerFlags is a map of flag names to flag values which will be passed
 	// to Analyzer.Flags. Note that no leading '-' should be present in a flag

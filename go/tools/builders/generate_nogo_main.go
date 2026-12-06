@@ -71,6 +71,15 @@ var configs = map[string]config{
 			{{- end}}
 		},
 		{{- end -}}
+		{{- if $config.ExcludeDiagnostics}}
+		excludeDiagnostics: []diagnosticFilter{
+			{{- range $filter := $config.ExcludeDiagnostics}}
+			{file: {{printf "regexp.MustCompile(%q)" $filter.File}}, message: {{printf "regexp.MustCompile(%q)" $filter.Message}}},
+			{{- end}}
+		},
+		{{- else if ne $config.ExcludeDiagnostics nil}}
+		excludeDiagnostics: []diagnosticFilter{},
+		{{- end -}}
 		{{- if $config.ExcludeFiles}}
 		excludeFiles: []*regexp.Regexp{
 			{{- range $path, $comment := $config.ExcludeFiles}}
@@ -145,7 +154,7 @@ func genNogoMain(args []string) error {
 		Debug:   *debug,
 	}
 	for _, c := range config {
-		if len(c.OnlyFiles) > 0 || len(c.ExcludeFiles) > 0 {
+		if len(c.OnlyFiles) > 0 || len(c.ExcludeFiles) > 0 || len(c.ExcludeDiagnostics) > 0 {
 			data.NeedRegexp = true
 			break
 		}
@@ -181,11 +190,22 @@ func buildConfig(path string) (Configs, error) {
 				return Configs{}, fmt.Errorf("invalid pattern for analysis %q: %v", name, err)
 			}
 		}
+		for _, filter := range config.ExcludeDiagnostics {
+			for _, pattern := range []string{filter.File, filter.Message} {
+				if pattern == "" {
+					return nil, fmt.Errorf("analysis %q diagnostic exclusion requires file and message patterns", name)
+				}
+				if _, err := regexp.Compile(pattern); err != nil {
+					return nil, fmt.Errorf("invalid diagnostic exclusion for analysis %q: %w", name, err)
+				}
+			}
+		}
 		configs[name] = Config{
 			// Description is currently unused.
-			OnlyFiles:     config.OnlyFiles,
-			ExcludeFiles:  config.ExcludeFiles,
-			AnalyzerFlags: config.AnalyzerFlags,
+			OnlyFiles:          config.OnlyFiles,
+			ExcludeFiles:       config.ExcludeFiles,
+			AnalyzerFlags:      config.AnalyzerFlags,
+			ExcludeDiagnostics: config.ExcludeDiagnostics,
 		}
 	}
 	return configs, nil
@@ -193,9 +213,15 @@ func buildConfig(path string) (Configs, error) {
 
 type Configs map[string]Config
 
+type DiagnosticFilter struct {
+	File    string `json:"file"`
+	Message string `json:"message"`
+}
+
 type Config struct {
-	Description   string
-	OnlyFiles     map[string]string `json:"only_files"`
-	ExcludeFiles  map[string]string `json:"exclude_files"`
-	AnalyzerFlags map[string]string `json:"analyzer_flags"`
+	Description        string
+	OnlyFiles          map[string]string `json:"only_files"`
+	ExcludeFiles       map[string]string `json:"exclude_files"`
+	AnalyzerFlags      map[string]string  `json:"analyzer_flags"`
+	ExcludeDiagnostics []DiagnosticFilter `json:"exclude_diagnostics"`
 }
