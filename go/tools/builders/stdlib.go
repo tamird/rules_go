@@ -44,10 +44,10 @@ func stdlib(args []string) error {
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if err := goenv.checkFlagsAndSetGoroot(); err != nil {
+	if err := goenv.checkFlags(); err != nil {
 		return err
 	}
-	goroot := os.Getenv("GOROOT")
+	goroot := goenv.goroot
 	if goroot == "" {
 		return fmt.Errorf("GOROOT not set")
 	}
@@ -70,49 +70,50 @@ You may need to use the flags --cpu=x64_windows --compiler=mingw-gcc.`)
 	}
 
 	// Now switch to the newly created GOROOT
-	os.Setenv("GOROOT", output)
+	goenv.childEnv = append(goenv.childEnv, "GOROOT="+output)
 
 	// Create a temporary cache directory for "go build".
 	cachePath := filepath.Join(output, ".gocache")
-	os.Setenv("GOCACHE", cachePath)
+	goenv.childEnv = append(goenv.childEnv, "GOCACHE="+cachePath)
 	defer os.RemoveAll(cachePath)
 
 	// Disable modules for the 'go install' command. Depending on the sandboxing
 	// mode, there may be a go.mod file in a parent directory which will turn
 	// modules on in "auto" mode.
-	os.Setenv("GO111MODULE", "off")
+	goenv.childEnv = append(goenv.childEnv, "GO111MODULE=off")
 
 	// The go command unpacks a GOFIPS140 snapshot into the module cache, which
 	// is read-only without -modcacherw and could then not be removed.
 	if fipsSnapshot() {
 		modCachePath := filepath.Join(output, ".gomodcache")
-		os.Setenv("GOMODCACHE", modCachePath)
-		os.Setenv("GOFLAGS", "-modcacherw")
+		goenv.childEnv = append(goenv.childEnv, "GOMODCACHE="+modCachePath, "GOFLAGS=-modcacherw")
 		defer os.RemoveAll(modCachePath)
 	}
 
 	// Make sure we have an absolute path to the C compiler.
 	cc := abs(os.Getenv("CC"))
-	os.Setenv("CC", quotePathIfNeeded(cc))
 
 	// Ensure paths are absolute.
 	absPaths := []string{}
 	for _, path := range filepath.SplitList(os.Getenv("PATH")) {
 		absPaths = append(absPaths, abs(path))
 	}
-	os.Setenv("PATH", strings.Join(absPaths, string(os.PathListSeparator)))
+	goenv.childEnv = append(goenv.childEnv, "PATH="+strings.Join(absPaths, string(os.PathListSeparator)))
 
 	sandboxPath := abs(".")
 
 	// Strip path prefix from source files in debug information.
-	os.Setenv("CGO_CFLAGS", os.Getenv("CGO_CFLAGS")+" "+strings.Join(defaultCFlags(output, cc), " "))
-	os.Setenv("CGO_LDFLAGS", os.Getenv("CGO_LDFLAGS")+" "+strings.Join(defaultLdFlags(), " "))
+	cgoLdFlags := os.Getenv("CGO_LDFLAGS") + " " + strings.Join(defaultLdFlags(), " ")
+	goenv.childEnv = append(goenv.childEnv,
+		"CGO_CFLAGS="+os.Getenv("CGO_CFLAGS")+" "+strings.Join(defaultCFlags(output, cc), " "),
+		"CGO_LDFLAGS="+cgoLdFlags,
+	)
 
 	// Allow flags in CGO_LDFLAGS that wouldn't pass the security check.
 	// Workaround for golang.org/issue/42565.
 	var b strings.Builder
 	sep := ""
-	cgoLdflags, _ := splitQuoted(os.Getenv("CGO_LDFLAGS"))
+	cgoLdflags, _ := splitQuoted(cgoLdFlags)
 	for _, f := range cgoLdflags {
 		b.WriteString(sep)
 		sep = "|"
@@ -123,8 +124,7 @@ You may need to use the flags --cpu=x64_windows --compiler=mingw-gcc.`)
 			sep = " "
 		}
 	}
-	os.Setenv("CGO_LDFLAGS_ALLOW", b.String())
-	os.Setenv("GODEBUG", "installgoroot=all")
+	goenv.childEnv = append(goenv.childEnv, "CGO_LDFLAGS_ALLOW="+b.String(), "GODEBUG=installgoroot=all")
 
 	// Build the commands needed to build the std library in the right mode
 	// NOTE: the go command stamps compiled .a files with build ids, which are
@@ -163,9 +163,7 @@ You may need to use the flags --cpu=x64_windows --compiler=mingw-gcc.`)
 	buildFlags = append(buildFlags, "-ldflags=all="+strings.Join(ldflags, " "))
 	buildFlags = append(buildFlags, "-asmflags=all="+strings.Join(asmflags, " "))
 
-	if err := absCCCompiler(cgoEnvVars, cgoAbsEnvFlags); err != nil {
-		return fmt.Errorf("error modifying cgo environment to absolute path: %v", err)
-	}
+	goenv.absCCCompiler(quotePathIfNeeded(cc), cgoEnvVars, cgoAbsEnvFlags)
 
 	installArgs := goenv.goCmd("install")
 	installArgs = append(installArgs, buildFlags...)

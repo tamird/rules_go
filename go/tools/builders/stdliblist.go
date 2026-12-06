@@ -215,7 +215,7 @@ func stdliblist(args []string) error {
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if err := goenv.checkFlagsAndSetGoroot(); err != nil {
+	if err := goenv.checkFlags(); err != nil {
 		return err
 	}
 
@@ -255,8 +255,10 @@ func stdliblist(args []string) error {
 	for _, path := range filepath.SplitList(os.Getenv("PATH")) {
 		absPaths = append(absPaths, abs(path))
 	}
-	os.Setenv("PATH", strings.Join(absPaths, string(os.PathListSeparator)))
-	os.Setenv("GOROOT", newGoRoot)
+	goenv.childEnv = append(goenv.childEnv,
+		"PATH="+strings.Join(absPaths, string(os.PathListSeparator)),
+		"GOROOT="+newGoRoot,
+	)
 
 	cgoEnabled := os.Getenv("CGO_ENABLED") == "1"
 	// Make sure we have an absolute path to the C compiler.
@@ -264,17 +266,15 @@ func stdliblist(args []string) error {
 	if cgoEnabled && !ok {
 		return fmt.Errorf("CC must be set")
 	}
-	os.Setenv("CC", quotePathIfNeeded(abs(ccEnv)))
-
-	if err := absCCCompiler(cgoEnvVars, cgoAbsEnvFlags); err != nil {
-		return fmt.Errorf("error modifying cgo environment to absolute path: %v", err)
-	}
+	goenv.absCCCompiler(quotePathIfNeeded(abs(ccEnv)), cgoEnvVars, cgoAbsEnvFlags)
 
 	// We want to keep the cache around so that the processed files can be used by other tools.
 	absCachePath := abs(*cachePath)
-	os.Setenv("GOCACHE", absCachePath)
-	os.Setenv("GOMODCACHE", absCachePath)
-	os.Setenv("GOPATH", absCachePath)
+	goenv.childEnv = append(goenv.childEnv,
+		"GOCACHE="+absCachePath,
+		"GOMODCACHE="+absCachePath,
+		"GOPATH="+absCachePath,
+	)
 
 	listArgs := goenv.goCmd("list")
 	if len(build.Default.BuildTags) > 0 {

@@ -44,11 +44,8 @@ func main() {
 }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	// Force usage of the Bazel-configured Go SDK.
-	err := os.Setenv("GOTOOLCHAIN", "local")
-	if err != nil {
-		return err
-	}
+	// Force child processes to use the Bazel-configured Go SDK.
+	childEnv := append(os.Environ(), "GOTOOLCHAIN=local")
 
 	goBin, err := runfiles.Rlocation(GoBinRlocationPath)
 	if err != nil {
@@ -60,7 +57,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		return err
 	}
 
-	env, err := getGoEnv(goBin, cfg)
+	env, err := getGoEnv(goBin, cfg, childEnv)
 	if err != nil {
 		return err
 	}
@@ -76,7 +73,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	}
 
 	if len(args) > 1 && args[1] == "get" {
-		if err = markRequiresAsDirect(goBin, args[2:], stderr); err != nil {
+		if err = markRequiresAsDirect(goBin, args[2:], childEnv, stderr); err != nil {
 			return err
 		}
 	}
@@ -93,7 +90,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 			bazel = "bazel"
 		}
 		_, _ = fmt.Fprintf(stderr, "rules_go: Running '%s mod tidy' since %s changed...\n", bazel, strings.Join(diff, ", "))
-		if err = runProcess([]string{bazel, "mod", "tidy"}, nil, nil, stdout, stderr); err != nil {
+		if err = runProcess([]string{bazel, "mod", "tidy"}, childEnv, nil, stdout, stderr); err != nil {
 			return err
 		}
 	}
@@ -122,12 +119,12 @@ func parseConfig() (Config, error) {
 	return *cfg, nil
 }
 
-func getGoEnv(goBin string, cfg Config) ([]string, error) {
+func getGoEnv(goBin string, cfg Config, childEnv []string) ([]string, error) {
 	var env []string
 	for k, v := range cfg.GoEnv {
 		env = append(env, k+"="+v)
 	}
-	env = append(env, os.Environ()...)
+	env = append(env, childEnv...)
 
 	// The go binary lies at $GOROOT/bin/go.
 	goRoot, err := filepath.Abs(filepath.Dir(filepath.Dir(goBin)))
@@ -144,7 +141,7 @@ func getGoEnv(goBin string, cfg Config) ([]string, error) {
 // new module as visible to the main module, without the user having to first
 // add a reference in code and run `go mod tidy`.
 // https://github.com/golang/go/issues/68593
-func markRequiresAsDirect(goBin string, getArgs []string, stderr io.Writer) error {
+func markRequiresAsDirect(goBin string, getArgs, env []string, stderr io.Writer) error {
 	var pkgs []string
 	for _, arg := range getArgs {
 		if strings.HasPrefix(arg, "-") {
@@ -157,13 +154,14 @@ func markRequiresAsDirect(goBin string, getArgs []string, stderr io.Writer) erro
 	// Run 'go mod edit -json' to get the list of requires.
 	cmd := exec.Command(goBin, "mod", "edit", "-json")
 	cmd.Dir = bazelEnv.workingDir
+	cmd.Env = env
 	out, err := cmd.Output()
 	if err != nil {
 		return err
 	}
 
 	var modJson struct {
-		Require []struct{
+		Require []struct {
 			Path     string
 			Version  string
 			Indirect bool
@@ -196,6 +194,7 @@ func markRequiresAsDirect(goBin string, getArgs []string, stderr io.Writer) erro
 		_, _ = fmt.Fprintln(stderr, "rules_go: Marking requested modules as direct dependencies...")
 		cmd = exec.Command(goBin, append([]string{"mod", "edit"}, editArgs...)...)
 		cmd.Dir = bazelEnv.workingDir
+		cmd.Env = env
 		if err = cmd.Run(); err != nil {
 			return err
 		}

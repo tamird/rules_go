@@ -46,7 +46,7 @@ func nogo(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if err := goenv.checkFlagsAndSetGoroot(); err != nil {
+	if err := goenv.checkFlags(); err != nil {
 		return err
 	}
 	if importPath == "" {
@@ -86,10 +86,19 @@ func nogo(args []string) error {
 		return err
 	}
 
-	return runNogo(workDir, nogoPath, goSrcs, ignoreSrcs, facts, factsOnly, importPath, importcfgPath, goVersion, outFactsPath, outPath)
+	return goenv.runNogo(
+		workDir, nogoPath, goSrcs, ignoreSrcs, facts, factsOnly,
+		importPath, importcfgPath, goVersion, outFactsPath, outPath,
+	)
 }
 
-func runNogo(workDir string, nogoPath string, srcs, ignores []string, facts []archive, factsOnly bool, packagePath, importcfgPath, goVersion, outFactsPath, outDirPath string) error {
+func (e *env) runNogo(
+	workDir, nogoPath string,
+	srcs, ignores []string,
+	facts []archive,
+	factsOnly bool,
+	packagePath, importcfgPath, goVersion, outFactsPath, outDirPath string,
+) error {
 	if len(srcs) == 0 {
 		// emit_compilepkg expects a nogo facts file, even if it's empty.
 		err := os.WriteFile(outFactsPath, nil, 0o666)
@@ -123,7 +132,7 @@ func runNogo(workDir string, nogoPath string, srcs, ignores []string, facts []ar
 		return fmt.Errorf("error writing nogo params file: %v", err)
 	}
 
-	cmd := exec.Command(args[0], "-param="+paramsFile)
+	cmd := e.command([]string{args[0], "-param=" + paramsFile})
 	out := &bytes.Buffer{}
 	cmd.Stdout, cmd.Stderr = out, out
 	err := cmd.Run()

@@ -62,6 +62,9 @@ type env struct {
 	// verbose indicates whether subprocess command lines should be printed.
 	verbose bool
 
+	// childEnv contains process environment overrides for builder subprocesses.
+	childEnv []string
+
 	// workDirPath is a temporary work directory. It is created lazily.
 	workDirPath string
 
@@ -81,17 +84,14 @@ func envFlags(flags *flag.FlagSet) *env {
 	return env
 }
 
-// checkFlagsAndSetGoroot checks whether env flags were set to valid values and sets GOROOT.
-// checkFlagsAndSetGoroot should be called after parsing flags.
-func (e *env) checkFlagsAndSetGoroot() error {
+// checkFlags validates the builder flags and resolves an inherited Go root
+// for standalone invocations that omit -goroot.
+func (e *env) checkFlags() error {
 	if e.sdk == "" {
 		return errors.New("-sdk was not set")
 	}
-	if e.goroot != "" {
-		err := os.Setenv("GOROOT", e.goroot)
-		if err != nil {
-			return err
-		}
+	if e.goroot == "" {
+		e.goroot = os.Getenv("GOROOT")
 	}
 	return nil
 }
@@ -140,10 +140,21 @@ func (e *env) goCmd(cmd string, args ...string) []string {
 	return append([]string{exe, cmd}, args...)
 }
 
-// runCommand executes a subprocess that inherits stdout, stderr, and the
-// environment from this process.
-func (e *env) runCommand(args []string) error {
+func (e *env) command(args []string, overrides ...string) *exec.Cmd {
 	cmd := exec.Command(args[0], args[1:]...)
+	if e.goroot != "" {
+		cmd.Env = append(cmd.Environ(), "GOROOT="+e.goroot)
+	}
+	if len(e.childEnv) > 0 || len(overrides) > 0 {
+		cmd.Env = append(cmd.Environ(), e.childEnv...)
+		cmd.Env = append(cmd.Env, overrides...)
+	}
+	return cmd
+}
+
+// runCommand runs a tool and forwards its output to stderr.
+func (e *env) runCommand(args []string, overrides ...string) error {
+	cmd := e.command(args, overrides...)
 	// Redirecting stdout to stderr. This mirrors behavior in the go command:
 	// https://go.googlesource.com/go/+/refs/tags/go1.15.2/src/cmd/go/internal/work/exec.go#1958
 	buf := &bytes.Buffer{}
@@ -157,7 +168,7 @@ func (e *env) runCommand(args []string) error {
 // runCommandToFile executes a subprocess and writes stdout/stderr to the given
 // writers.
 func (e *env) runCommandToFile(out, err io.Writer, args []string) error {
-	cmd := exec.Command(args[0], args[1:]...)
+	cmd := e.command(args)
 	cmd.Stdout = out
 	cmd.Stderr = err
 	return runAndLogCommand(cmd, e.verbose)
@@ -207,7 +218,7 @@ func verbFromName(arg0 string) string {
 
 // absCCLinker sets the target of the `-extld` to a name which `verbFromName`
 // can extract correctly, allowing go tool link to be able to use the `builder cc` wrapper
-func absCCLinker(argList []string) (func(), error) {
+func (e *env) absCCLinker(argList []string) (func(), error) {
 	extldIndex := -1
 	for i, arg := range argList {
 		if arg == "-extld" && i+1 < len(argList) {
@@ -226,17 +237,7 @@ func absCCLinker(argList []string) (func(), error) {
 		return nil, err
 	}
 
-	err = os.Setenv("GO_CC", argList[extldIndex])
-	if err != nil {
-		cleanup()
-		return nil, err
-	}
-
-	err = os.Setenv("GO_CC_ROOT", abs("."))
-	if err != nil {
-		cleanup()
-		return nil, err
-	}
+	e.childEnv = append(e.childEnv, "GO_CC="+argList[extldIndex], "GO_CC_ROOT="+abs("."))
 
 	argList[extldIndex] = buildercc
 
@@ -249,32 +250,26 @@ func absCCLinker(argList []string) (func(), error) {
 // so we cannot use absolute paths directly. Instead, use a placeholder
 // for the absolute path and we replace CC with this builder so that
 // we can expand the placeholder later.
-func absCCCompiler(envNameList []string, argList []string) error {
-	err := os.Setenv("GO_CC", os.Getenv("CC"))
-	if err != nil {
-		return err
-	}
-	err = os.Setenv("GO_CC_ROOT", abs("."))
-	if err != nil {
-		return err
-	}
-	err = os.Setenv("CC", abs(os.Args[0])+" cc")
-	if err != nil {
-		return err
-	}
+func (e *env) absCCCompiler(cc string, envNameList []string, argList []string) {
+	cmd := e.command([]string{os.Args[0]})
+	configured := cmd.Environ()
+	e.childEnv = append(e.childEnv, "GO_CC="+cc, "GO_CC_ROOT="+abs("."), "CC="+abs(os.Args[0])+" cc")
 	for _, envName := range envNameList {
-		splitedEnv := strings.Fields(os.Getenv(envName))
-		transformArgs(splitedEnv, argList, func(s string) string {
+		var value string
+		for _, entry := range configured {
+			if name, val, ok := strings.Cut(entry, "="); ok && name == envName {
+				value = val
+			}
+		}
+		splitEnv := strings.Fields(value)
+		transformArgs(splitEnv, argList, func(s string) string {
 			if filepath.IsAbs(s) {
 				return s
 			}
 			return cgoAbsPlaceholder + s
 		})
-		if err := os.Setenv(envName, strings.Join(splitedEnv, " ")); err != nil {
-			return err
-		}
+		e.childEnv = append(e.childEnv, envName+"="+strings.Join(splitEnv, " "))
 	}
-	return nil
 }
 
 func runAndLogCommand(cmd *exec.Cmd, verbose bool) error {

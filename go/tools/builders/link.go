@@ -70,7 +70,7 @@ func link(args []string) error {
 	if err := flags.Parse(builderArgs); err != nil {
 		return err
 	}
-	if err := goenv.checkFlagsAndSetGoroot(); err != nil {
+	if err := goenv.checkFlags(); err != nil {
 		return err
 	}
 	go123OrLater, err := onVersion(23)
@@ -135,7 +135,7 @@ func link(args []string) error {
 			modules,
 		)
 	}
-	importcfgName, err := buildImportcfgFileForLink(archives, *packageList, goenv.installSuffix, filepath.Dir(*outFile), modinfo)
+	importcfgName, err := buildImportcfgFileForLink(archives, *packageList, goenv.goroot, goenv.installSuffix, filepath.Dir(*outFile), modinfo)
 	if err != nil {
 		return err
 	}
@@ -212,7 +212,7 @@ func link(args []string) error {
 	//
 	//    [1]: https://cs.opensource.google/go/go/+/ad7f736d8f51ea03166b698256385c869968ae3e:src/cmd/link/internal/ld/lib.go;l=1739
 	//    [2]: https://cs.opensource.google/go/go/+/master:src/cmd/link/internal/ld/lib.go;drc=c6531fae589cf3f9475f3567a5beffb4336fe1d6;l=1429?q=linkerFlagSupported&ss=go%2Fgo
-	linkerCleanup, err := absCCLinker(toolArgs)
+	linkerCleanup, err := goenv.absCCLinker(toolArgs)
 	if err != nil {
 		return err
 	}
@@ -225,9 +225,7 @@ func link(args []string) error {
 		// Explicitly set GOROOT to a dummy value when running linker.
 		// This ensures that the GOROOT written into the binary
 		// is constant and thus builds are reproducible.
-		oldroot := os.Getenv("GOROOT")
-		os.Setenv("GOROOT", "GOROOT")
-		defer os.Setenv("GOROOT", oldroot)
+		goenv.childEnv = append(goenv.childEnv, "GOROOT=GOROOT")
 	}
 	if err := goenv.runCommand(goargs); err != nil {
 		return err

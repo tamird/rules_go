@@ -244,6 +244,7 @@ func generateCgoSources(goenv *env, baseWorkDir, subdir string, cgoSrcs, cSrcs, 
 	}
 
 	var ldflagsFile *os.File
+	var cgoEnv []string
 	combinedLdFlagsStr := strings.Join(combinedLdFlags, " ")
 	if canUseLdflagsFile {
 		// Write linker flags to a temporary file instead of pasing via env variable.
@@ -266,7 +267,7 @@ func generateCgoSources(goenv *env, baseWorkDir, subdir string, cgoSrcs, cSrcs, 
 		}
 	} else {
 		// Fallback to env variable for backwards compatibility with older `go` versions.
-		os.Setenv("CGO_LDFLAGS", combinedLdFlagsStr)
+		cgoEnv = []string{"CGO_LDFLAGS=" + combinedLdFlagsStr}
 	}
 
 	// If cgo sources are in different directories, gather them into a temporary
@@ -326,7 +327,7 @@ func generateCgoSources(goenv *env, baseWorkDir, subdir string, cgoSrcs, cSrcs, 
 	args = append(args, hdrIncludes...)
 	args = append(args, cFlags...)
 	args = append(args, cgoSrcs...)
-	if err := goenv.runCommand(args); err != nil {
+	if err := goenv.runCommand(args, cgoEnv...); err != nil {
 		return nil, err
 	}
 
