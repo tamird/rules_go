@@ -249,6 +249,21 @@ diagnostics unless they are severe enough to warrant stopping the build.
 Pass labels for these targets to the ``deps`` attribute of your `nogo`_ target,
 as described in the `Setup`_ section.
 
+Registering analyzer suites
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Use ``analyzer_suites`` for Go libraries that export a slice of analyzers
+as ``[]*analysis.Analyzer``. Map each library label to the name of its
+exported slice. The members run as individual analyzers and use their
+own names for configuration and ``nolint`` directives.
+
+Suppressing assembly diagnostics
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A ``//nolint:analyzer`` comment in a Go assembly source file suppresses the
+named analyzer's diagnostics on the same line when trailing an instruction.
+A standalone comment applies to the next line.
+
 Configuring analyzers
 ~~~~~~~~~~~~~~~~~~~~~
 
@@ -291,6 +306,10 @@ contain the following key-value pairs:
 | the analyzer or upon receiving ill-formatted flag values as defined by the corresponding         |
 | ``flag.Value`` specified by the analyzer.                                                        |
 +----------------------------+---------------------------------------------------------------------+
+
+An analyzer flag configured with the value ``${stdlib_dir}`` receives the directory
+containing the target Go standard library archives. The compiler install suffix
+selects the archives for the target architecture and build mode.
 
 ``nogo`` also supports a special key to specify the same config for all analyzers, even if they are
 not explicitly specified called ``_base``. See below for an example of its usage.

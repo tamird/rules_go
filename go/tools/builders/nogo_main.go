@@ -38,6 +38,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"text/scanner"
 
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/gcexportdata"
@@ -76,6 +77,7 @@ func run(args []string) (error, int) {
 	flags.Var(&factMap, "fact", "Import path and file containing facts for that library, separated by '=' (may be repeated)'")
 	factsOnly := flags.Bool("facts_only", false, "If true, only facts are emitted, no analyzers are run")
 	importcfg := flags.String("importcfg", "", "The import configuration file")
+	stdlibDir := flags.String("stdlib_dir", "", "The directory containing the target SDK archives")
 	goVersion := flags.String("go_version", "", "The SDK Go version from rules_go, without the leading 'go' prefix (for example 1.24.3); nogo normalizes it for go/types")
 	packagePath := flags.String("p", "", "The package path (importmap) of the package being compiled")
 	xPath := flags.String("x", "", "The archive file where serialized facts should be written")
@@ -93,7 +95,10 @@ func run(args []string) (error, int) {
 
 	normalizedGoVersion := normalizeGoVersion(*goVersion)
 
-	diagnostics, pkg, err := checkPackage(analyzers, *packagePath, normalizedGoVersion, packageFile, importMap, factMap, *factsOnly, srcs, ignores, otherFiles)
+	diagnostics, pkg, err := checkPackage(
+		analyzers, *packagePath, normalizedGoVersion, *stdlibDir,
+		packageFile, importMap, factMap, *factsOnly, srcs, ignores, otherFiles,
+	)
 	if err != nil {
 		return fmt.Errorf("error running analyzers: %v", err), nogoError
 	}
@@ -213,13 +218,19 @@ func readImportCfg(file string) (packageFile map[string]string, importMap map[st
 	return packageFile, importMap, nil
 }
 
-func setAnalyzerFlags(a *analysis.Analyzer, flags map[string]string) error {
+func setAnalyzerFlags(a *analysis.Analyzer, flags map[string]string, stdlibDir string) error {
 	for flagKey, flagVal := range flags {
 		if strings.HasPrefix(flagKey, "-") {
 			return fmt.Errorf("%s: flag should not begin with '-': %s", a.Name, flagKey)
 		}
 		if flag := a.Flags.Lookup(flagKey); flag == nil {
 			return fmt.Errorf("%s: unrecognized flag: %s", a.Name, flagKey)
+		}
+		if flagVal == "${stdlib_dir}" {
+			if stdlibDir == "" {
+				return fmt.Errorf("%s: analyzer flag %s requires the target SDK archive directory", a.Name, flagKey)
+			}
+			flagVal = stdlibDir
 		}
 		if err := a.Flags.Set(flagKey, flagVal); err != nil {
 			return fmt.Errorf("%s: invalid value for flag: %s=%s: %w", a.Name, flagKey, flagVal, err)
@@ -233,7 +244,13 @@ func setAnalyzerFlags(a *analysis.Analyzer, flags map[string]string) error {
 // It returns an empty string if no source code diagnostics need to be printed.
 //
 // This implementation was adapted from that of golang.org/x/tools/go/checker/internal/checker.
-func checkPackage(analyzers []*analysis.Analyzer, packagePath, goVersion string, packageFile, importMap, factMap map[string]string, factsOnly bool, filenames, ignoreFiles, otherFiles []string) ([]diagnosticEntry, *goPackage, error) {
+func checkPackage(
+	analyzers []*analysis.Analyzer,
+	packagePath, goVersion, stdlibDir string,
+	packageFile, importMap, factMap map[string]string,
+	factsOnly bool,
+	filenames, ignoreFiles, otherFiles []string,
+) ([]diagnosticEntry, *goPackage, error) {
 	// Register fact types and establish dependencies between analyzers.
 	actions := make(map[*analysis.Analyzer]*action)
 	var visit func(a *analysis.Analyzer) *action
@@ -262,13 +279,13 @@ func checkPackage(analyzers []*analysis.Analyzer, packagePath, goVersion string,
 	// flags to their dependencies e.g. nilaway has specific nilaway_config subanalyzer.
 	for _, a := range analyzers {
 		if cfg, ok := configs[a.Name]; ok {
-			if err := setAnalyzerFlags(a, cfg.analyzerFlags); err != nil {
+			if err := setAnalyzerFlags(a, cfg.analyzerFlags, stdlibDir); err != nil {
 				return nil, nil, err
 			}
 		}
 		for _, ra := range a.Requires {
 			if cfg, ok := configs[ra.Name]; ok {
-				if err := setAnalyzerFlags(ra, cfg.analyzerFlags); err != nil {
+				if err := setAnalyzerFlags(ra, cfg.analyzerFlags, stdlibDir); err != nil {
 					return nil, nil, err
 				}
 			}
@@ -328,17 +345,18 @@ func checkPackage(analyzers []*analysis.Analyzer, packagePath, goVersion string,
 			}
 			for _, group := range groups {
 				for _, comm := range group.List {
-					linters, ok := parseNolint(comm.Text)
-					if !ok {
-						continue
-					}
-					for analyzer, act := range actions {
-						if linters == nil || linters[analyzer.Name] {
-							act.nolint = append(act.nolint, rng)
-						}
-					}
+					addNolint(actions, rng, comm.Text)
 				}
 			}
+		}
+	}
+
+	for _, filename := range pkg.otherFiles {
+		if filepath.Ext(filename) != ".s" {
+			continue
+		}
+		if err := addAssemblyNolint(filename, actions); err != nil {
+			return nil, nil, err
 		}
 	}
 
@@ -352,6 +370,47 @@ func checkPackage(analyzers []*analysis.Analyzer, packagePath, goVersion string,
 type Range struct {
 	from token.Position
 	to   int
+}
+
+// addAssemblyNolint applies a trailing comment to its line and a standalone
+// comment to the next line. Assembly has no Go syntax tree to supply ranges.
+func addAssemblyNolint(filename string, actions map[*analysis.Analyzer]*action) error {
+	content, err := os.ReadFile(filename)
+	if err != nil {
+		return fmt.Errorf("reading assembly suppressions in %s: %w", filename, err)
+	}
+	if !bytes.Contains(content, []byte("nolint")) {
+		return nil
+	}
+	var scan scanner.Scanner
+	scan.Init(bytes.NewReader(content))
+	scan.Mode = scanner.ScanComments | scanner.ScanStrings | scanner.ScanRawStrings | scanner.ScanChars
+	scan.Error = func(*scanner.Scanner, string) {} // Assembly syntax is checked by the assembler.
+	for kind := scan.Scan(); kind != scanner.EOF; kind = scan.Scan() {
+		if kind != scanner.Comment || !strings.HasPrefix(scan.TokenText(), "//") {
+			continue
+		}
+		line := scan.Position.Line
+		prefix := content[:scan.Position.Offset]
+		if len(bytes.TrimSpace(prefix[bytes.LastIndexByte(prefix, '\n')+1:])) == 0 {
+			line++
+		}
+		rng := &Range{from: token.Position{Filename: filename, Line: line}, to: line}
+		addNolint(actions, rng, scan.TokenText())
+	}
+	return nil
+}
+
+func addNolint(actions map[*analysis.Analyzer]*action, rng *Range, comment string) {
+	linters, ok := parseNolint(comment)
+	if !ok {
+		return
+	}
+	for analyzer, act := range actions {
+		if linters == nil || linters[analyzer.Name] {
+			act.nolint = append(act.nolint, rng)
+		}
+	}
 }
 
 // factProducers returns the set of analyzers that declare facts among the
