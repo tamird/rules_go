@@ -86,6 +86,7 @@ var configs = map[string]config{
 }
 
 const debugMode = {{ .Debug }}
+const checkUnusedNolint = {{ .CheckUnusedNolint }}
 `
 
 func genNogoMain(args []string) error {
@@ -94,6 +95,7 @@ func genNogoMain(args []string) error {
 	out := flags.String("output", "", "output file to write (defaults to stdout)")
 	flags.Var(&analyzerImportPaths, "analyzer_importpath", "import path of an analyzer library")
 	configFile := flags.String("config", "", "nogo config file")
+	checkUnusedNolint := flags.Bool("check_unused_nolint", false, "report unused nolint directives")
 	debug := flags.Bool("debug", false, "enable debug mode")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -135,14 +137,16 @@ func genNogoMain(args []string) error {
 		suffix++
 	}
 	data := struct {
-		Imports    []Import
-		Configs    Configs
-		NeedRegexp bool
-		Debug      bool
+		Imports           []Import
+		Configs           Configs
+		NeedRegexp        bool
+		Debug             bool
+		CheckUnusedNolint bool
 	}{
-		Imports: imports,
-		Configs: config,
-		Debug:   *debug,
+		Imports:           imports,
+		Configs:           config,
+		Debug:             *debug,
+		CheckUnusedNolint: *checkUnusedNolint,
 	}
 	for _, c := range config {
 		if len(c.OnlyFiles) > 0 || len(c.ExcludeFiles) > 0 {

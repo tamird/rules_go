@@ -256,6 +256,13 @@ A ``//nolint:analyzer`` comment in a Go assembly source file suppresses the
 named analyzer's diagnostics on the same line when trailing an instruction.
 A standalone comment applies to the next line.
 
+Set ``check_unused_nolint = True`` on the ``nogo`` rule to report directives
+that suppress no diagnostic. The check applies when at least one matching
+analyzer can report diagnostics for the covered source. A directive used in
+one build configuration can be unused in another.
+When directives overlap, each diagnostic uses the first matching directive in
+source order. A later directive must suppress another diagnostic to be used.
+
 Configuring analyzers
 ~~~~~~~~~~~~~~~~~~~~~
 
