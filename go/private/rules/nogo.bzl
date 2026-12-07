@@ -63,6 +63,8 @@ def _nogo_impl(ctx):
     nogo_args = ctx.actions.args()
     nogo_args.add("gennogomain")
     nogo_args.add("-output", nogo_main)
+    if ctx.attr.check_unused_nolint:
+        nogo_args.add("-check_unused_nolint")
     if ctx.attr.debug:
         nogo_args.add("-debug")
     nogo_inputs = []
@@ -121,6 +123,7 @@ _nogo = go_rule(
             allow_single_file = True,
         ),
         "go_mod": attr.label(allow_single_file = True),
+        "check_unused_nolint": attr.bool(),
         "debug": attr.bool(
             default = False,
         ),

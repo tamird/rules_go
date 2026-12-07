@@ -25,6 +25,7 @@ import (
 )
 
 const origConfig = `# config = "",`
+const origCheckUnused = "check_unused_nolint = False,"
 
 func TestMain(m *testing.M) {
 	bazel_testing.TestMain(m, bazel_testing.Args{
@@ -43,6 +44,7 @@ nogo(
         ":panicalyzer",
     ],
     # config = "",
+    check_unused_nolint = False,
     visibility = ["//visibility:public"],
 )
 
@@ -156,7 +158,9 @@ go_library(
 //nolint:foofuncname // The first line models an intentional exception.
 // First diagnostic location.
 // Second diagnostic location.
+//nolint:foofuncname // This directive already suppresses the next line.
 #define NOGO_FIXTURE 1 //nolint:foofuncname
+#define NOGO_STALE 1 //nolint:foofuncname
 
 -- fixture.s --
 // Assembly input for the no_errors package.
@@ -220,7 +224,7 @@ func run(pass *analysis.Pass) (interface{}, error) {
 		f.SetLinesForContent(content)
 		pass.Reportf(f.LineStart(2), "intentional assembly exception")
 		pass.Reportf(f.LineStart(3), "unsuppressed assembly violation")
-		pass.Reportf(f.LineStart(4), "trailing assembly exception")
+		pass.Reportf(f.LineStart(5), "overlapping assembly exception")
 	}
 
 	for _, f := range pass.Files {
@@ -495,7 +499,9 @@ import (
 
 func Foo() bool { // This should fail foofuncname
 	dep.D() // This should fail visibility
-	return true
+	_ = 1 //nolint:unavailable
+	_ = 2 //nolint:visibility
+	return true //nolint:foofuncname
 }
 
 -- has_errors_linedirective.go --
@@ -577,6 +583,7 @@ func Test(t *testing.T) {
 	for _, test := range []struct {
 		desc, config, target string
 		wantSuccess          bool
+		checkUnused          bool
 		includes, excludes   []string
 		bazelArgs            []string
 	}{
@@ -590,7 +597,22 @@ func Test(t *testing.T) {
 				`has_errors.go:.*function D is not visible in this package \(visibility\)`,
 				`suppression.s:3:.*unsuppressed assembly violation \(foofuncname\)`,
 			},
-			excludes: []string{`intentional assembly exception`, `trailing assembly exception`},
+			excludes: []string{`intentional assembly exception`, `overlapping assembly exception`, `unused nolint directive`},
+		}, {
+			desc:        "unused_nolint",
+			config:      "config.json",
+			target:      "//:has_errors",
+			checkUnused: true,
+			includes: []string{
+				`has_errors.go:13:.*unused nolint directive \(nolint\)`,
+				`suppression.s:5:.*unused nolint directive \(nolint\)\nsuppression.s:6:.*unused nolint directive \(nolint\)`,
+			},
+			excludes: []string{
+				`has_errors.go:1[12]:.*unused nolint directive`,
+				`suppression.s:[1-4]:.*unused nolint directive`,
+				`intentional assembly exception`,
+				`overlapping assembly exception`,
+			},
 		}, {
 			desc:        "default_config_linedirective",
 			target:      "//:has_errors_linedirective",
@@ -679,6 +701,13 @@ func Test(t *testing.T) {
 		},
 	} {
 		t.Run(test.desc, func(t *testing.T) {
+			if test.checkUnused {
+				const checkUnused = "check_unused_nolint = True,"
+				if err := replaceInFile("BUILD.bazel", origCheckUnused, checkUnused); err != nil {
+					t.Fatal(err)
+				}
+				defer replaceInFile("BUILD.bazel", checkUnused, origCheckUnused)
+			}
 			if test.config != "" {
 				customConfig := fmt.Sprintf("config = %q,", test.config)
 				if err := replaceInFile("BUILD.bazel", origConfig, customConfig); err != nil {

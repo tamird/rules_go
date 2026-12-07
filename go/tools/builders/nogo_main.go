@@ -363,6 +363,10 @@ func checkPackage(
 	for _, filename := range ignoreFiles {
 		pkg.ignoredFiles[filename] = struct{}{}
 	}
+
+	// Run analyzers before adding source positions for assembly comments.
+	execAll(roots)
+
 	// Process nolint directives similar to golangci-lint.
 	for _, f := range pkg.syntax {
 		if _, ok := pkg.ignoredFiles[pkg.fset.PositionFor(f.Pos(), false).Filename]; ok {
@@ -379,7 +383,7 @@ func checkPackage(
 			}
 			for _, group := range groups {
 				for _, comm := range group.List {
-					addNolint(actions, rng, comm.Text)
+					addNolint(actions, rng, comm.Pos(), comm.Text)
 				}
 			}
 		}
@@ -389,32 +393,38 @@ func checkPackage(
 		if filepath.Ext(filename) != ".s" {
 			continue
 		}
-		if err := addAssemblyNolint(filename, actions); err != nil {
+		if _, ok := pkg.ignoredFiles[filename]; ok {
+			continue
+		}
+		if err := addAssemblyNolint(filename, pkg.fset, actions); err != nil {
 			return nil, nil, err
 		}
 	}
 
-	// Execute the analyzers.
-	execAll(roots)
-
-	diagnostics, err := checkAnalysisResults(roots, pkg)
+	diagnostics, err := checkAnalysisResults(roots, pkg, checkUnusedNolint && !factsOnly)
 	return diagnostics, pkg, err
 }
 
 type Range struct {
-	from token.Position
-	to   int
+	from    token.Position
+	to      int
+	comment token.Pos
 }
 
 // addAssemblyNolint applies a trailing comment to its line and a standalone
 // comment to the next line. Assembly has no Go syntax tree to supply ranges.
-func addAssemblyNolint(filename string, actions map[*analysis.Analyzer]*action) error {
+func addAssemblyNolint(filename string, fset *token.FileSet, actions map[*analysis.Analyzer]*action) error {
 	content, err := os.ReadFile(filename)
 	if err != nil {
 		return fmt.Errorf("reading assembly suppressions in %s: %w", filename, err)
 	}
 	if !bytes.Contains(content, []byte("nolint")) {
 		return nil
+	}
+	var file *token.File
+	if checkUnusedNolint {
+		file = fset.AddFile(filename, -1, len(content))
+		file.SetLinesForContent(content)
 	}
 	var scan scanner.Scanner
 	scan.Init(bytes.NewReader(content))
@@ -430,19 +440,25 @@ func addAssemblyNolint(filename string, actions map[*analysis.Analyzer]*action) 
 			line++
 		}
 		rng := &Range{from: token.Position{Filename: filename, Line: line}, to: line}
-		addNolint(actions, rng, scan.TokenText())
+		var comment token.Pos
+		if file != nil {
+			comment = file.Pos(scan.Position.Offset)
+		}
+		addNolint(actions, rng, comment, scan.TokenText())
 	}
 	return nil
 }
 
-func addNolint(actions map[*analysis.Analyzer]*action, rng *Range, comment string) {
+func addNolint(actions map[*analysis.Analyzer]*action, rng *Range, pos token.Pos, comment string) {
 	linters, ok := parseNolint(comment)
 	if !ok {
 		return
 	}
+	directive := *rng
+	directive.comment = pos
 	for analyzer, act := range actions {
 		if linters == nil || linters[analyzer.Name] {
-			act.nolint = append(act.nolint, rng)
+			act.nolint = append(act.nolint, &directive)
 		}
 	}
 }
@@ -542,19 +558,6 @@ func (act *action) execOnce() {
 			if _, ok := act.pkg.ignoredFiles[filename]; ok {
 				return
 			}
-		}
-		pos := act.pkg.fset.Position(d.Pos)
-		for _, rng := range act.nolint {
-			// The list of nolint ranges is built for the entire package. Make sure we
-			// only apply ranges to the correct file.
-			if pos.Filename != rng.from.Filename {
-				continue
-			}
-			if pos.Line < rng.from.Line || pos.Line > rng.to {
-				continue
-			}
-			// Found a nolint range. Ignore the issue.
-			return
 		}
 		act.diagnostics = append(act.diagnostics, d)
 	}
@@ -714,9 +717,10 @@ func (g *goPackage) String() string {
 // checkAnalysisResults checks the analysis diagnostics in the given actions
 // and returns a string containing all the diagnostics that should be printed
 // to the build log.
-func checkAnalysisResults(actions []*action, pkg *goPackage) ([]diagnosticEntry, error) {
+func checkAnalysisResults(actions []*action, pkg *goPackage, checkUnused bool) ([]diagnosticEntry, error) {
 	var diagnostics []diagnosticEntry
 	var errs []error
+	usedNolint := make(map[token.Pos]bool)
 	cwd, err := os.Getwd()
 	if cwd == "" || err != nil {
 		errs = append(errs, fmt.Errorf("nogo failed to get CWD: %w", err))
@@ -733,7 +737,7 @@ func checkAnalysisResults(actions []*action, pkg *goPackage) ([]diagnosticEntry,
 			errs = append(errs, fmt.Errorf("analyzer %q failed: %v", act.a.Name, act.err))
 			continue
 		}
-		if len(act.diagnostics) == 0 {
+		if len(act.diagnostics) == 0 && (!checkUnused || len(act.nolint) == 0) {
 			continue
 		}
 		var currentConfig config
@@ -755,48 +759,43 @@ func checkAnalysisResults(actions []*action, pkg *goPackage) ([]diagnosticEntry,
 			}
 		}
 
-		if currentConfig.onlyFiles == nil && currentConfig.excludeFiles == nil {
-			for _, diag := range act.diagnostics {
-				diagnostics = append(diagnostics, diagnosticEntry{Diagnostic: diag, analyzerName: act.a.Name})
+		if checkUnused {
+			// The AST comment map does not preserve source order.
+			sort.Slice(act.nolint, func(i, j int) bool {
+				return act.nolint[i].comment < act.nolint[j].comment
+			})
+			for _, rng := range act.nolint {
+				if !usedNolint[rng.comment] && currentConfig.includes(cwd, rng.from) {
+					usedNolint[rng.comment] = false
+				}
 			}
-			continue
 		}
-		// Discard diagnostics based on the analyzer configuration.
 		for _, d := range act.diagnostics {
-			// NOTE(golang.org/issue/31008): nilness does not set positions,
-			// so don't assume the position is valid.
-			p := pkg.fset.Position(d.Pos)
-			filename := "-"
-			if p.IsValid() {
-				filename = p.Filename
+			pos := pkg.fset.Position(d.Pos)
+			if !currentConfig.includes(cwd, pos) {
+				continue
 			}
-			if cwd != "" {
-				if relname, err := filepath.Rel(cwd, filename); err == nil {
-					filename = relname
-				}
-			}
-			include := true
-			if len(currentConfig.onlyFiles) > 0 {
-				// This analyzer emits diagnostics for only a set of files.
-				include = false
-				for _, pattern := range currentConfig.onlyFiles {
-					if pattern.MatchString(filename) {
-						include = true
-						break
+			suppressed := false
+			for _, rng := range act.nolint {
+				if pos.Filename == rng.from.Filename && pos.Line >= rng.from.Line && pos.Line <= rng.to {
+					suppressed = true
+					if checkUnused {
+						usedNolint[rng.comment] = true
 					}
+					break
 				}
 			}
-			if include {
-				for _, pattern := range currentConfig.excludeFiles {
-					if pattern.MatchString(filename) {
-						include = false
-						break
-					}
-				}
-			}
-			if include {
+			if !suppressed {
 				diagnostics = append(diagnostics, diagnosticEntry{Diagnostic: d, analyzerName: act.a.Name})
 			}
+		}
+	}
+	for pos, used := range usedNolint {
+		if !used {
+			diagnostics = append(diagnostics, diagnosticEntry{
+				Diagnostic:   analysis.Diagnostic{Pos: pos, Message: "unused nolint directive"},
+				analyzerName: "nolint",
+			})
 		}
 	}
 	if numSkipped > 0 {
@@ -837,6 +836,33 @@ type config struct {
 	// to Analyzer.Flags. Note that no leading '-' should be present in a flag
 	// name
 	analyzerFlags map[string]string
+}
+
+func (c config) includes(cwd string, pos token.Position) bool {
+	if len(c.onlyFiles) == 0 && len(c.excludeFiles) == 0 {
+		return true
+	}
+	// Some analyzers report diagnostics without a source position.
+	filename := "-"
+	if pos.IsValid() {
+		filename = pos.Filename
+	}
+	if cwd != "" {
+		if relname, err := filepath.Rel(cwd, filename); err == nil {
+			filename = relname
+		}
+	}
+	for _, pattern := range c.excludeFiles {
+		if pattern.MatchString(filename) {
+			return false
+		}
+	}
+	for _, pattern := range c.onlyFiles {
+		if pattern.MatchString(filename) {
+			return true
+		}
+	}
+	return len(c.onlyFiles) == 0
 }
 
 // importer is an implementation of go/types.Importer that imports type
