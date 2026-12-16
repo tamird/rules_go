@@ -16,8 +16,11 @@ package custom_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
+	"go/token"
 	"io/ioutil"
+	"path/filepath"
 	"regexp"
 	"testing"
 
@@ -668,6 +671,44 @@ func Test(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestFindingsOutput(t *testing.T) {
+	const target = "//:has_errors"
+	if _, err := bazel_testing.BazelOutput("build", target, "--output_groups=nogo_fix", "--run_validations=false"); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := bazel_testing.BazelOutput("cquery", target, "--output=files", "--output_groups=nogo_fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := ioutil.ReadFile(filepath.Join(string(bytes.TrimSpace(dir)), "nogo.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var findings []struct {
+		Analyzer string
+		Position token.Position
+		Message  string
+	}
+	if err := json.Unmarshal(data, &findings); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"foofuncname": "function must not be named Foo",
+		"importfmt":   "package fmt must not be imported",
+		"visibility":  "function D is not visible in this package",
+	}
+	if len(findings) != len(want) {
+		t.Fatalf("got %d findings, want %d: %s", len(findings), len(want), data)
+	}
+	for _, finding := range findings {
+		if filepath.IsAbs(finding.Position.Filename) || filepath.Base(finding.Position.Filename) != "has_errors.go" ||
+			!finding.Position.IsValid() || finding.Message == "" || finding.Message != want[finding.Analyzer] {
+			t.Errorf("unexpected finding: %+v", finding)
+		}
+		delete(want, finding.Analyzer)
 	}
 }
 

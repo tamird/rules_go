@@ -22,6 +22,7 @@ package main
 import (
 	"bytes"
 	"encoding/gob"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -132,6 +133,12 @@ func run(args []string) (error, int) {
 		}
 	}
 
+	if *nogoFixDir != "" && len(diagnostics) > 0 {
+		if err := saveDiagnostics(*nogoFixDir, diagnostics, fset); err != nil {
+			return fmt.Errorf("error writing structured nogo diagnostics: %w", err), nogoError
+		}
+	}
+
 	if errs := saveSuggestedFixes(*nogoFixDir, diagnostics, fset); len(errs) > 0 {
 		errMsg.WriteString("\nsaving suggested fixes:")
 		for _, err := range errs {
@@ -143,6 +150,29 @@ func run(args []string) (error, int) {
 		return errors.New(errMsg.String()), exitCode
 	}
 	return nil, exitCode
+}
+
+func saveDiagnostics(dir string, diagnostics []diagnosticEntry, fset *token.FileSet) error {
+	type finding struct {
+		Analyzer string
+		Position token.Position
+		Message  string
+	}
+	findings := make([]finding, 0, len(diagnostics))
+	for _, diagnostic := range diagnostics {
+		position := fset.Position(diagnostic.Pos)
+		position.Filename = string(relativizePaths([]byte(position.Filename)))
+		findings = append(findings, finding{
+			Analyzer: diagnostic.analyzerName,
+			Position: position,
+			Message:  diagnostic.Message,
+		})
+	}
+	data, err := json.Marshal(findings)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "nogo.json"), data, 0o666)
 }
 
 func saveSuggestedFixes(nogoFixDir string, diagnostics []diagnosticEntry, fset *token.FileSet) []error {
