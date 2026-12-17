@@ -19,6 +19,8 @@ load("//go/private:platforms.bzl", "GOARCH_CONSTRAINTS", "GOOS_CONSTRAINTS")
 
 MIN_SUPPORTED_VERSION = (1, 20, 0)
 
+SDK_TOOLS_DOC = "Additional commands from cmd/ to provide to go_sdk_tool. Missing binaries are built during SDK bootstrap."
+
 GOFIPS140_DOC = "EXPERIMENTAL: The GOFIPS140 mode to build with: 'off', 'latest', a snapshot in the SDK's lib/fips140 such as 'v1.0.0' or 'certified', or 'auto' to use the GOFIPS140 set in the SDK's go.env."
 
 def _go_host_sdk_impl(ctx):
@@ -36,6 +38,7 @@ go_host_sdk_rule = repository_rule(
         "experiments": attr.string_list(
             doc = "Go experiments to enable via GOEXPERIMENT",
         ),
+        "tools": attr.string_list(doc = SDK_TOOLS_DOC),
         "gofips140": attr.string(
             default = "off",
             doc = GOFIPS140_DOC,
@@ -134,6 +137,7 @@ def _go_download_sdk_impl(ctx):
             "strip_prefix": ctx.attr.strip_prefix,
             "experimental_build_compiler_from_source": ctx.attr.experimental_build_compiler_from_source,
             "gofips140": ctx.attr.gofips140,
+            "tools": ctx.attr.tools,
         }
 
     if hasattr(ctx, "repo_metadata"):
@@ -150,6 +154,7 @@ go_download_sdk_rule = repository_rule(
         "experiments": attr.string_list(
             doc = "Go experiments to enable via GOEXPERIMENT",
         ),
+        "tools": attr.string_list(doc = SDK_TOOLS_DOC),
         "gofips140": attr.string(
             default = "off",
             doc = GOFIPS140_DOC,
@@ -362,6 +367,7 @@ _go_local_sdk = repository_rule(
         "experiments": attr.string_list(
             doc = "Go experiments to enable via GOEXPERIMENT",
         ),
+        "tools": attr.string_list(doc = SDK_TOOLS_DOC),
         "gofips140": attr.string(
             default = "off",
             doc = GOFIPS140_DOC,
@@ -419,6 +425,7 @@ go_wrap_sdk_rule = repository_rule(
         "experiments": attr.string_list(
             doc = "Go experiments to enable via GOEXPERIMENT",
         ),
+        "tools": attr.string_list(doc = SDK_TOOLS_DOC),
         "gofips140": attr.string(
             default = "off",
             doc = GOFIPS140_DOC,
@@ -574,6 +581,7 @@ def _sdk_build_file(ctx, platform, version, experiments, goroot, gofips140 = "of
             "{exe}": ".exe" if goos == "windows" else "",
             "{version}": version,
             "{experiments}": repr(experiments),
+            "{tools}": repr(ctx.attr.tools),
             "{gofips140}": repr(gofips140),
             "{fips_packages}": repr(fips_packages),
             "{exec_compatible_with}": repr([

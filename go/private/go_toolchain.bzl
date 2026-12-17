@@ -25,6 +25,10 @@ load("//go/private/actions:stdlib.bzl", "emit_stdlib")
 def _go_toolchain_impl(ctx):
     sdk = ctx.attr.sdk[GoSDK]
     cross_compile = ctx.attr.goos != sdk.goos or ctx.attr.goarch != sdk.goarch
+    sdk_tools = {"pack": ctx.executable.pack, "covdata": ctx.executable.covdata}
+    for target, name in ctx.attr.extra_tools.items():
+        [tool] = target.files.to_list()
+        sdk_tools[name] = tool
     return [
         ctx.attr.sdk[DefaultInfo],
         platform_common.ToolchainInfo(
@@ -47,6 +51,7 @@ def _go_toolchain_impl(ctx):
             sdk = sdk,
 
             # Internal fields -- may be read by emit functions.
+            _sdk_tools = sdk_tools,
             _builder = ctx.executable.builder,
             _pack = ctx.executable.pack,
             _covdata = ctx.executable.covdata,
@@ -90,6 +95,7 @@ go_toolchain = rule(
             doc = "The SDK this toolchain is based on",
         ),
         # Optional extras to a toolchain
+        "extra_tools": attr.label_keyed_string_dict(cfg = "exec"),
         "link_flags": attr.string_list(
             doc = "Flags passed to the Go internal linker",
         ),
@@ -101,7 +107,7 @@ go_toolchain = rule(
     provides = [platform_common.ToolchainInfo],
 )
 
-def declare_go_toolchains(exec_goos, sdk, builder, pack, covdata):
+def declare_go_toolchains(exec_goos, sdk, builder, pack, covdata, extra_tools):
     """Declares go_toolchain targets for each platform."""
     for p in PLATFORMS:
         if p.cgo:
@@ -122,6 +128,7 @@ def declare_go_toolchains(exec_goos, sdk, builder, pack, covdata):
             sdk = sdk,
             builder = builder,
             pack = pack,
+            extra_tools = extra_tools,
             covdata = covdata,
             link_flags = link_flags,
             cgo_link_flags = cgo_link_flags,

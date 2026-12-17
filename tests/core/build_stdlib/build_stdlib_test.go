@@ -26,7 +26,16 @@ func TestMain(m *testing.M) {
 	bazel_testing.TestMain(m, bazel_testing.Args{
 		Main: `
 -- BUILD.bazel --
-load("@io_bazel_rules_go//go:def.bzl", "go_binary", "go_library")
+load("@io_bazel_rules_go//go:def.bzl", "go_binary", "go_library", "go_sdk_tool")
+load(":disassemble.bzl", "disassemble")
+
+go_sdk_tool(name = "objdump", tool = "objdump")
+
+disassemble(
+    name = "disassemble",
+    library = ":library",
+    objdump = ":objdump",
+)
 
 go_binary(
     name = "program",
@@ -39,6 +48,26 @@ go_library(
 	name = "library",
 	srcs = ["library.go"],
 	importpath = "example.com/library"
+)
+-- disassemble.bzl --
+def _disassemble_impl(ctx):
+    [archive] = ctx.attr.library[OutputGroupInfo].compilation_outputs.to_list()
+    out = ctx.actions.declare_file("library.asm")
+    ctx.actions.run_shell(
+        inputs = [archive],
+        tools = [ctx.executable.objdump],
+        outputs = [out],
+        arguments = [ctx.executable.objdump.path, archive.path, out.path],
+        command = '"$1" "$2" > "$3"',
+    )
+    return [DefaultInfo(files = depset([out]))]
+
+disassemble = rule(
+    implementation = _disassemble_impl,
+    attrs = {
+        "library": attr.label(),
+        "objdump": attr.label(executable = True, cfg = "exec"),
+    },
 )
 -- main.go --
 package main
@@ -70,6 +99,33 @@ const toolchain120 = `_host_go_sdk.download(
 const origUseRepo = `use_repo(_host_go_sdk, go_sdk = "main___wrap_0")`
 
 const downloadUseRepo = `use_repo(_host_go_sdk, "go_sdk")`
+
+func TestSDKTool(t *testing.T) {
+	const withObjdump = `_host_go_sdk.wrap(
+    root_file = "@local_go_sdk//:ROOT",
+    tools = ["objdump"],
+)`
+	mustReplaceInFile(t, "MODULE.bazel", origWrapSDK, withObjdump)
+	defer mustReplaceInFile(t, "MODULE.bazel", withObjdump, origWrapSDK)
+
+	// The disassembler must run on the execution platform even when the
+	// archive it reads targets another platform.
+	const platform = "--platforms=@io_bazel_rules_go//go/toolchain:linux_arm64"
+	if err := bazel_testing.RunBazel("build", platform, "//:disassemble"); err != nil {
+		t.Fatal(err)
+	}
+	path, err := bazel_testing.BazelOutput("cquery", platform, "--output=files", "//:disassemble")
+	if err != nil {
+		t.Fatal(err)
+	}
+	asm, err := os.ReadFile(string(bytes.TrimSpace(path)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(asm, []byte("TEXT example.com/library.F")) {
+		t.Errorf("missing library.F disassembly in %q", asm)
+	}
+}
 
 func TestBoringcryptoExperimentPresent(t *testing.T) {
 	mustReplaceInFile(t, "MODULE.bazel", origWrapSDK, toolchain120)

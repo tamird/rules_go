@@ -272,6 +272,37 @@ Bzlmod equivalent:
 The SDK will use the bootstrapped compiler/linker binaries directly.
 
 
+Using SDK tools in build actions
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Go 1.25 and later build some commands on demand. Running
+``go tool objdump`` inside a sandbox may fail if ``GOROOT`` contains only
+standard library archives. Even with SDK sources, each action may compile
+the same command in a private cache.
+
+Request the command in the root module's SDK declaration:
+
+.. code:: bzl
+
+    go_sdk.download(version = "1.26.7", tools = ["objdump"])
+
+The ``from_file``, ``host`` and ``wrap`` tags also accept ``tools``. The SDK
+reuses binaries in ``pkg/tool`` and builds missing commands alongside
+``pack`` and ``covdata`` to share their Go build cache. This adds work to
+a cold bootstrap even when no action uses the requested command.
+
+Expose the command as an executable in a BUILD file:
+
+.. code:: bzl
+
+    load("@io_bazel_rules_go//go:def.bzl", "go_sdk_tool")
+
+    go_sdk_tool(name = "objdump", tool = "objdump")
+
+Use the target in a rule attribute with ``executable = True`` and
+``cfg = "exec"``. The command runs on the execution platform even when
+the binary it inspects targets another platform.
+
 Writing new Go rules
 ~~~~~~~~~~~~~~~~~~~~
 

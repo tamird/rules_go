@@ -71,5 +71,6 @@ define_sdk_repository_targets(
     gofips140 = {gofips140},
     goos = "{goos}",
     package_list_srcs = [":srcs"],
+    tools = {tools},
     version = "{version}",
 )

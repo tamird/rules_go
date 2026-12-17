@@ -57,5 +57,7 @@ define_sdk_repository_targets(
     goarch = "{goarch}",
     goos = "{goos}",
     package_list_srcs = [":srcs"],
+    tools = {tools},
+    use_prebuilt_tools = False,
     version = "{version}",
 )

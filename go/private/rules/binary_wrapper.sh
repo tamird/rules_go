@@ -28,9 +28,11 @@ done
 # We do not use -a here as the cache drastically reduces the time spent
 # on the subsequent go build invocations (roughly 50% faster).
 
-"${GO_BINARY}" build -trimpath -ldflags="-buildid=\"\" ${LD_FLAGS}" -o "$1" cmd/pack
-
-"${GO_BINARY}" build -trimpath -ldflags="-buildid=\"\" ${LD_FLAGS}" -o "$2" cmd/covdata
-shift 2
+while [[ "$1" != -- ]]; do
+  tool="${1##*/}"
+  "${GO_BINARY}" build -trimpath -ldflags="-buildid=\"\" ${LD_FLAGS}" -o "$1" "cmd/${tool%.exe}"
+  shift
+done
+shift
 
 "${GO_BINARY}" build -trimpath -ldflags="-buildid=\"\" ${LD_FLAGS}" -o "$@"

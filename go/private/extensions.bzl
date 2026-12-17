@@ -14,7 +14,7 @@
 
 load("//go/private:go_mod.bzl", "version_from_go_mod", "version_from_go_work")
 load("//go/private:nogo.bzl", "DEFAULT_NOGO", "NOGO_DEFAULT_EXCLUDES", "NOGO_DEFAULT_INCLUDES", "go_register_nogo")
-load("//go/private:sdk.bzl", "GOFIPS140_DOC", "detect_host_platform", "fetch_sdks_by_version", "go_download_sdk_rule", "go_host_sdk_rule", "go_multiple_toolchains", "go_wrap_sdk_rule")
+load("//go/private:sdk.bzl", "GOFIPS140_DOC", "SDK_TOOLS_DOC", "detect_host_platform", "fetch_sdks_by_version", "go_download_sdk_rule", "go_host_sdk_rule", "go_multiple_toolchains", "go_wrap_sdk_rule")
 
 def host_compatible_toolchain_impl(ctx):
     ctx.file("BUILD.bazel")
@@ -43,6 +43,7 @@ _COMMON_TAG_ATTRS = {
     "experiments": attr.string_list(
         doc = "Go experiments to enable via GOEXPERIMENT",
     ),
+    "tools": attr.string_list(doc = SDK_TOOLS_DOC),
     "gofips140": attr.string(
         default = "off",
         doc = GOFIPS140_DOC,
@@ -76,6 +77,7 @@ _host_tag = tag_class(
         "experiments": attr.string_list(
             doc = "Go experiments to enable via GOEXPERIMENT",
         ),
+        "tools": attr.string_list(doc = SDK_TOOLS_DOC),
         "gofips140": attr.string(
             default = "off",
             doc = GOFIPS140_DOC,
@@ -122,6 +124,7 @@ _wrap_tag = tag_class(
         "experiments": attr.string_list(
             doc = "Go experiments to enable via GOEXPERIMENT.",
         ),
+        "tools": attr.string_list(doc = SDK_TOOLS_DOC),
         "gofips140": attr.string(
             default = "off",
             doc = GOFIPS140_DOC,
@@ -256,6 +259,7 @@ def _go_sdk_impl(ctx):
                 root_files = wrap_tag.root_files,
                 version = wrap_tag.version,
                 experiments = wrap_tag.experiments,
+                tools = wrap_tag.tools,
                 gofips140 = wrap_tag.gofips140,
             )
             toolchains.append(struct(
@@ -393,6 +397,7 @@ def _go_sdk_impl(ctx):
                 name = name,
                 version = host_tag.version,
                 experiments = host_tag.experiments,
+                tools = host_tag.tools,
                 gofips140 = host_tag.gofips140,
             )
 
@@ -490,6 +495,7 @@ def _download_sdk(*, get_sdks_by_version, name, goos, goarch, download_tag):
         goarch = goarch,
         sdks = sdks,
         experiments = download_tag.experiments,
+        tools = download_tag.tools,
         gofips140 = download_tag.gofips140,
         patches = download_tag.patches,
         patch_strip = download_tag.patch_strip,

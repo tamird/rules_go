@@ -48,6 +48,8 @@ def define_sdk_repository_targets(
         go_sdk_srcs = [":srcs"],
         go_sdk_root_file,
         package_list_srcs,
+        tools,
+        use_prebuilt_tools = True,
         version):
     go_sdk(
         name = "go_sdk",
@@ -66,15 +68,28 @@ def define_sdk_repository_targets(
         version = version,
     )
 
+    # Output attributes are not configurable. Use .exe on all platforms.
+    commands = {"pack": "pack.exe", "covdata": "covdata.exe"}
+    outputs = commands.values()
+    suffix = ".exe" if goos == "windows" else ""
+    for tool in tools:
+        if not tool.isalnum():
+            fail("invalid Go SDK command: " + tool)
+        if tool in commands:
+            continue
+        path = "pkg/tool/{}_{}/{}{}".format(goos, goarch, tool, suffix)
+        if use_prebuilt_tools and native.glob([path], allow_empty = True):
+            commands[tool] = path
+        else:
+            commands[tool] = tool + ".exe"
+            outputs.append(commands[tool])
+
     go_tool_binary(
         name = "builder",
         srcs = ["@io_bazel_rules_go//go/tools/builders:builder_srcs"],
         exec_compatible_with = exec_compatible_with,
         ldflags = "-X main.rulesGoStdlibPrefix={}".format(RULES_GO_STDLIB_PREFIX),
-        # The .exe suffix is required on Windows and harmless on other platforms.
-        # Output attributes are not configurable, so we use it everywhere.
-        out_pack = "pack.exe",
-        out_covdata = "covdata.exe",
+        out_tools = outputs,
         sdk = ":go_sdk",
     )
 
@@ -83,15 +98,11 @@ def define_sdk_repository_targets(
         dep = ":builder",
     )
 
-    non_go_reset_target(
-        name = "pack_reset",
-        dep = ":pack.exe",
-    )
-
-    non_go_reset_target(
-        name = "covdata_reset",
-        dep = ":covdata.exe",
-    )
+    for tool, path in commands.items():
+        non_go_reset_target(
+            name = tool + "_reset",
+            dep = ":" + path,
+        )
 
     # TODO(jayconrod): Gazelle depends on this file directly. This dependency
     # should be broken, and this rule should be folded into go_sdk.
@@ -109,6 +120,7 @@ def define_sdk_repository_targets(
         covdata = ":covdata_reset",
         exec_goos = goos,
         pack = ":pack_reset",
+        extra_tools = {":" + tool + "_reset": tool for tool in tools if tool not in ["pack", "covdata"]},
         sdk = ":go_sdk",
     )
 
