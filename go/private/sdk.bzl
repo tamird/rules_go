@@ -36,6 +36,7 @@ go_host_sdk_rule = repository_rule(
         "experiments": attr.string_list(
             doc = "Go experiments to enable via GOEXPERIMENT",
         ),
+        "tools": attr.string_list(),
         "gofips140": attr.string(
             default = "off",
             doc = GOFIPS140_DOC,
@@ -134,6 +135,7 @@ def _go_download_sdk_impl(ctx):
             "strip_prefix": ctx.attr.strip_prefix,
             "experimental_build_compiler_from_source": ctx.attr.experimental_build_compiler_from_source,
             "gofips140": ctx.attr.gofips140,
+            "tools": ctx.attr.tools,
         }
 
     if hasattr(ctx, "repo_metadata"):
@@ -150,6 +152,7 @@ go_download_sdk_rule = repository_rule(
         "experiments": attr.string_list(
             doc = "Go experiments to enable via GOEXPERIMENT",
         ),
+        "tools": attr.string_list(),
         "gofips140": attr.string(
             default = "off",
             doc = GOFIPS140_DOC,
@@ -362,6 +365,7 @@ _go_local_sdk = repository_rule(
         "experiments": attr.string_list(
             doc = "Go experiments to enable via GOEXPERIMENT",
         ),
+        "tools": attr.string_list(),
         "gofips140": attr.string(
             default = "off",
             doc = GOFIPS140_DOC,
@@ -419,6 +423,7 @@ go_wrap_sdk_rule = repository_rule(
         "experiments": attr.string_list(
             doc = "Go experiments to enable via GOEXPERIMENT",
         ),
+        "tools": attr.string_list(),
         "gofips140": attr.string(
             default = "off",
             doc = GOFIPS140_DOC,
@@ -564,6 +569,10 @@ def _sdk_build_file(ctx, platform, version, experiments, goroot, gofips140 = "of
     ctx.file("ROOT")
     goos, _, goarch = platform.partition("_")
 
+    # Compilation uses pack to assemble archives and baseline coverage uses
+    # covdata to decode metadata. Both need to work without a go_sdk.tools tag.
+    tools = sorted({name: None for name in ["covdata", "pack"] + ctx.attr.tools})
+
     ctx.template(
         "BUILD.bazel",
         ctx.path(sdk_build_file_override or ctx.attr._sdk_build_file),
@@ -574,6 +583,7 @@ def _sdk_build_file(ctx, platform, version, experiments, goroot, gofips140 = "of
             "{exe}": ".exe" if goos == "windows" else "",
             "{version}": version,
             "{experiments}": repr(experiments),
+            "{tools}": repr(tools),
             "{gofips140}": repr(gofips140),
             "{fips_packages}": repr(fips_packages),
             "{exec_compatible_with}": repr([

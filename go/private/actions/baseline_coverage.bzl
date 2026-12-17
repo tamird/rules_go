@@ -45,7 +45,7 @@ def baseline_coverage_kwargs(go, ctx, sources):
         return {}
     if not go.coverage_enabled or not go.coverage_instrumented:
         return {}
-    if not go.toolchain._covdata:
+    if "covdata" not in go.toolchain._sdk_tools:
         # A custom toolchain without a covdata tool cannot decode the coverage
         # meta-data this action's cover invocation emits.
         return {}
@@ -65,11 +65,12 @@ def _emit_baseline_coverage(go, ctx, *, sources, out_lcov):
         out_lcov: the File to write the LCOV tracefile to.
     """
     sdk = go.sdk
+    covdata = go.toolchain._sdk_tools["covdata"]
     go_srcs = [src for src in sources if src.extension == "go"]
 
     args = go.builder_args(go)
     args.add_all(go_srcs, before_each = "-src")
-    args.add("-covdata", go.toolchain._covdata)
+    args.add("-covdata", covdata)
     args.add("-importpath", go.importpath)
     args.add("-o", out_lcov)
 
@@ -84,7 +85,7 @@ def _emit_baseline_coverage(go, ctx, *, sources, out_lcov):
     )
 
     go.actions.run(
-        inputs = depset(go_srcs + [go.toolchain._covdata], transitive = [sdk.headers, sdk.tools]),
+        inputs = depset(go_srcs + [covdata], transitive = [sdk.headers, sdk.tools]),
         outputs = [out_lcov],
         mnemonic = "GoBaselineCoverage",
         executable = go.toolchain._builder,
