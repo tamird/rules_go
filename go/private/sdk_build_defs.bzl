@@ -48,6 +48,7 @@ def define_sdk_repository_targets(
         go_sdk_srcs = [":srcs"],
         go_sdk_root_file,
         package_list_srcs,
+        tools,
         version):
     go_sdk(
         name = "go_sdk",
@@ -66,31 +67,34 @@ def define_sdk_repository_targets(
         version = version,
     )
 
+    tool_labels = {}
+    outputs = []
+    for tool in tools:
+        if not tool.isalnum():
+            fail("invalid Go SDK command: " + tool)
+        if not native.glob(["src/cmd/{}/*.go".format(tool)], allow_empty = True):
+            # Older SDKs may lack a requested command. Fail only if selected.
+            continue
+
+        # Output attributes are not configurable. Use .exe on all platforms.
+        path = tool + ".exe"
+        outputs.append(path)
+        name = tool + "_reset"
+        non_go_reset_target(name = name, dep = ":" + path)
+        tool_labels[":" + name] = tool
+
     go_tool_binary(
         name = "builder",
         srcs = ["@io_bazel_rules_go//go/tools/builders:builder_srcs"],
         exec_compatible_with = exec_compatible_with,
         ldflags = "-X main.rulesGoStdlibPrefix={}".format(RULES_GO_STDLIB_PREFIX),
-        # The .exe suffix is required on Windows and harmless on other platforms.
-        # Output attributes are not configurable, so we use it everywhere.
-        out_pack = "pack.exe",
-        out_covdata = "covdata.exe",
+        out_tools = outputs,
         sdk = ":go_sdk",
     )
 
     non_go_reset_target(
         name = "builder_reset",
         dep = ":builder",
-    )
-
-    non_go_reset_target(
-        name = "pack_reset",
-        dep = ":pack.exe",
-    )
-
-    non_go_reset_target(
-        name = "covdata_reset",
-        dep = ":covdata.exe",
     )
 
     # TODO(jayconrod): Gazelle depends on this file directly. This dependency
@@ -106,9 +110,8 @@ def define_sdk_repository_targets(
 
     declare_go_toolchains(
         builder = ":builder_reset",
-        covdata = ":covdata_reset",
         exec_goos = goos,
-        pack = ":pack_reset",
+        tools = tool_labels,
         sdk = ":go_sdk",
     )
 

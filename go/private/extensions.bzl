@@ -160,7 +160,32 @@ _COMMON_EXEC_PLATFORMS = [
 _MAX_NUM_TOOLCHAINS = 9999
 _TOOLCHAIN_INDEX_PAD_LENGTH = len(str(_MAX_NUM_TOOLCHAINS))
 
+def _sdk_tools_repo_impl(ctx):
+    ctx.file("BUILD.bazel", "\n".join([
+        'load("@io_bazel_rules_go//go/private/rules:sdk.bzl", "go_sdk_tool")',
+        'package(default_visibility = ["//visibility:public"])',
+    ] + ["go_sdk_tool(name = {})".format(repr(name)) for name in ctx.attr.names]))
+
+_sdk_tools_repo = repository_rule(
+    implementation = _sdk_tools_repo_impl,
+    attrs = {"names": attr.string_list()},
+)
+
 def _go_sdk_impl(ctx):
+    tools = {}
+    for module in ctx.modules:
+        for tag in module.tags.tools:
+            for name in tag.names:
+                if not name.isalnum():
+                    fail("invalid Go SDK command '{}' requested by {}".format(name, module.name))
+                tools[name] = None
+    tools = sorted(tools)
+
+    # Existing modules may already use go_sdk_tools as an SDK name.
+    # Claim it only when a module explicitly requests a command.
+    if tools:
+        _sdk_tools_repo(name = "go_sdk_tools", names = tools)
+
     nogo = DEFAULT_NOGO
     nogo_includes = NOGO_DEFAULT_INCLUDES
     nogo_excludes = NOGO_DEFAULT_EXCLUDES
@@ -256,6 +281,7 @@ def _go_sdk_impl(ctx):
                 root_files = wrap_tag.root_files,
                 version = wrap_tag.version,
                 experiments = wrap_tag.experiments,
+                tools = tools,
                 gofips140 = wrap_tag.gofips140,
             )
             toolchains.append(struct(
@@ -326,6 +352,7 @@ def _go_sdk_impl(ctx):
                 goos = download_tag.goos,
                 goarch = download_tag.goarch,
                 download_tag = download_tag,
+                tools = tools,
             )
 
             if (not download_tag.goos or download_tag.goos == host_detected_goos) and (not download_tag.goarch or download_tag.goarch == host_detected_goarch):
@@ -366,6 +393,7 @@ def _go_sdk_impl(ctx):
                         goos = goos,
                         goarch = goarch,
                         download_tag = download_tag,
+                        tools = tools,
                     )
 
                     toolchains.append(struct(
@@ -393,6 +421,7 @@ def _go_sdk_impl(ctx):
                 name = name,
                 version = host_tag.version,
                 experiments = host_tag.experiments,
+                tools = tools,
                 gofips140 = host_tag.gofips140,
             )
 
@@ -478,7 +507,7 @@ def _left_pad_zero(index, length):
         fail("index must be non-negative")
     return ("0" * length + str(index))[-length:]
 
-def _download_sdk(*, get_sdks_by_version, name, goos, goarch, download_tag):
+def _download_sdk(*, get_sdks_by_version, name, goos, goarch, download_tag, tools):
     version = download_tag.version
     sdks = download_tag.sdks
     if version and not sdks:
@@ -490,6 +519,7 @@ def _download_sdk(*, get_sdks_by_version, name, goos, goarch, download_tag):
         goarch = goarch,
         sdks = sdks,
         experiments = download_tag.experiments,
+        tools = tools,
         gofips140 = download_tag.gofips140,
         patches = download_tag.patches,
         patch_strip = download_tag.patch_strip,
@@ -505,6 +535,10 @@ go_sdk = module_extension(
         "download": _download_tag,
         "host": _host_tag,
         "nogo": _nogo_tag,
+        "tools": tag_class(
+            doc = "Request executable commands from the Go SDK in @go_sdk_tools.",
+            attrs = {"names": attr.string_list(mandatory = True)},
+        ),
         "wrap": _wrap_tag,
         "from_file": _from_file_tag,
     },

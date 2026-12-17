@@ -53,7 +53,8 @@ func Test(t *testing.T) {
 `,
 		ModuleFileSuffix: `
 go_sdk = use_extension("@io_bazel_rules_go//go:extensions.bzl", "go_sdk")
-go_sdk.from_file(name = "sdk_under_test", go_mod = "//:go.mod")
+# Without go_sdk.tools requests, this name remains available for user SDKs.
+go_sdk.from_file(name = "go_sdk_tools", go_mod = "//:go.mod")
 `,
 	})
 }
@@ -127,7 +128,7 @@ require (
 				// This next flag forces the test environment to choose its own
 				// module's SDK, because `bazel_testing` uses `go_wrap_sdk` to
 				// create its own SDK in the WORKSPACE file.
-				"--@io_bazel_rules_go//go/toolchain:sdk_name=sdk_under_test",
+				"--@io_bazel_rules_go//go/toolchain:sdk_name=go_sdk_tools",
 				"//:version_test",
 			}
 			if err := bazel_testing.RunBazel(args...); err != nil {

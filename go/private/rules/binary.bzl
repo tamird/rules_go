@@ -579,39 +579,38 @@ def _go_tool_binary_impl(ctx):
 
     out = ctx.actions.declare_file(name)
     if sdk.goos == "windows":
+        build = '{} build -trimpath -ldflags "-buildid=\'\' {}" -o'.format(sdk.go.path.replace("/", "\\"), ctx.attr.ldflags)
+
         # Using pre-declared directory for temporary output as there is no safe
         # way under Windows to create unique temporary dir.
         gotmp = ctx.actions.declare_directory("gotmp")
         cmd = """@echo off
 set GOMAXPROCS={gomaxprocs}
 set GOCACHE=%cd%\\{gotmp}\\gocache
-set GOPATH=%cd%"\\{gotmp}\\gopath
+set GOPATH=%cd%\\{gotmp}\\gopath
 set GOTOOLCHAIN=local
 set GO111MODULE=off
 set GOTELEMETRY=off
 set GOENV=off
 set GOEXPERIMENT={goexperiment}
-{go} build -trimpath -ldflags \"-buildid='' {ldflags}\" -o {out_pack} cmd/pack
-if %ERRORLEVEL% EQU 0 (
-  {go} build -trimpath -ldflags \"-buildid='' {ldflags}\" -o {out_covdata} cmd/covdata
-)
-if %ERRORLEVEL% EQU 0 (
-  {go} build -trimpath -ldflags \"-buildid='' {ldflags}\" -o {out} {srcs}
-)
+{build_tools}
+{build} {out} {srcs}
+:cleanup
 set GO_EXIT_CODE=%ERRORLEVEL%
 RMDIR /S /Q "{gotmp}"
 MKDIR "{gotmp}"
 exit /b %GO_EXIT_CODE%
 """.format(
             gotmp = gotmp.path.replace("/", "\\"),
-            go = sdk.go.path.replace("/", "\\"),
+            build = build,
             goexperiment = sdk.experiments,
             gomaxprocs = _GO_TOOL_BINARY_PROCS,
             out = out.path,
-            out_pack = ctx.outputs.out_pack.path,
-            out_covdata = ctx.outputs.out_covdata.path,
+            build_tools = "\n".join([
+                "{} {} cmd/{}\nif not %ERRORLEVEL% EQU 0 goto cleanup".format(build, tool.path, tool.basename.removesuffix(".exe"))
+                for tool in ctx.outputs.out_tools
+            ]),
             srcs = " ".join([f.path for f in ctx.files.srcs]),
-            ldflags = ctx.attr.ldflags,
         )
         bat = ctx.actions.declare_file(name + ".bat")
         ctx.actions.write(
@@ -625,16 +624,16 @@ exit /b %GO_EXIT_CODE%
                 transitive = [sdk.headers, sdk.srcs, sdk.tools],
             ),
             toolchain = None,
-            outputs = [out, ctx.outputs.out_pack, ctx.outputs.out_covdata, gotmp],
+            outputs = [out, gotmp] + ctx.outputs.out_tools,
             mnemonic = "GoToolchainBinaryBuild",
             resource_set = _go_tool_binary_resources,
         )
     else:
         # Pass (potentially) generated files in via args to support path mapping.
         args = ctx.actions.args()
-        args.add(ctx.outputs.out_pack)
-        args.add(ctx.outputs.out_covdata)
         args.add(out)
+        args.add_all(ctx.outputs.out_tools)
+        args.add("--")
         args.add_all(ctx.files.srcs)
 
         setting = ctx.attr._use_sh_toolchain_for_bootstrap_process_wrapper[BuildSettingInfo].value
@@ -670,7 +669,7 @@ exit /b %GO_EXIT_CODE%
                 transitive = [sdk.headers, sdk.srcs, sdk.libs, sdk.tools],
             ),
             toolchain = None,
-            outputs = [out, ctx.outputs.out_pack, ctx.outputs.out_covdata],
+            outputs = [out] + ctx.outputs.out_tools,
             execution_requirements = SUPPORTS_PATH_MAPPING_REQUIREMENT,
             mnemonic = "GoToolchainBinaryBuild",
             resource_set = _go_tool_binary_resources,
@@ -696,8 +695,9 @@ go_tool_binary = rule(
         "ldflags": attr.string(
             doc = "Raw value to pass to go build via -ldflags without tokenization",
         ),
-        "out_pack": attr.output(),
-        "out_covdata": attr.output(),
+        "out_tools": attr.output_list(
+            doc = "SDK commands to build from cmd/<name>, each named <name>.exe.",
+        ),
         "_binary_wrapper": attr.label(
             allow_single_file = True,
             default = "//go/private/rules:binary_wrapper.sh",
@@ -715,9 +715,8 @@ just have a main package and only depend on the standard library and don't
 require build constraints.
 
 It is currently only used to build the `builder` tool maintained as part of
-rules_go as well as the `pack` and `covdata` tools provided by the Go SDK in
-source form only as of Go 1.25. Combining these builds into a single action
-drastically reduces the overall build time due to Go's own caching mechanism.
+rules_go and SDK commands such as `pack` and `covdata`.
+Building them in one action lets the commands share the Go build cache.
 """,
     toolchains = [config_common.toolchain_type("@bazel_tools//tools/sh:toolchain_type", mandatory = False)],
 )

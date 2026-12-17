@@ -25,12 +25,15 @@ while [ -L "${GO_BINARY}" ]; do
   esac
 done
 
-# We do not use -a here as the cache drastically reduces the time spent
-# on the subsequent go build invocations (roughly 50% faster).
+# Build all requested SDK commands and the builder with the same GOCACHE.
+build=("${GO_BINARY}" build -trimpath -ldflags="-buildid=\"\" ${LD_FLAGS}" -o)
+builder="$1"
+shift
+while [[ "$1" != -- ]]; do
+  tool="${1##*/}"
+  "${build[@]}" "$1" "cmd/${tool%.exe}"
+  shift
+done
+shift
 
-"${GO_BINARY}" build -trimpath -ldflags="-buildid=\"\" ${LD_FLAGS}" -o "$1" cmd/pack
-
-"${GO_BINARY}" build -trimpath -ldflags="-buildid=\"\" ${LD_FLAGS}" -o "$2" cmd/covdata
-shift 2
-
-"${GO_BINARY}" build -trimpath -ldflags="-buildid=\"\" ${LD_FLAGS}" -o "$@"
+"${build[@]}" "$builder" "$@"

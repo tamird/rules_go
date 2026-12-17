@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+load("//go/private:common.bzl", "GO_TOOLCHAIN_LABEL")
 load(
     "//go/private:providers.bzl",
     "GoSDK",
@@ -127,6 +128,26 @@ go_sdk = rule(
     doc = ("Collects information about a Go SDK. The SDK must have a normal " +
            "GOROOT directory structure."),
     provides = [GoSDK],
+)
+
+def _go_sdk_tool_impl(ctx):
+    toolchain = ctx.toolchains[GO_TOOLCHAIN_LABEL]
+    if toolchain.cross_compile:
+        fail("go_sdk_tool requires a Go SDK matching the execution platform. Use cfg = 'exec' on the tool attribute.")
+    name = ctx.label.name
+    tool = toolchain._sdk_tools.get(name)
+    if not tool:
+        fail("The selected Go toolchain does not provide '{}'".format(name))
+    suffix = ".exe" if toolchain.sdk.goos == "windows" else ""
+    out = ctx.actions.declare_file(name + suffix)
+    ctx.actions.symlink(output = out, target_file = tool, is_executable = True)
+    return [DefaultInfo(executable = out)]
+
+go_sdk_tool = rule(
+    _go_sdk_tool_impl,
+    doc = "An executable command from the Go SDK for the execution platform.",
+    executable = True,
+    toolchains = [GO_TOOLCHAIN_LABEL],
 )
 
 def _package_list_impl(ctx):

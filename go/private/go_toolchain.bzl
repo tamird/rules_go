@@ -25,6 +25,22 @@ load("//go/private/actions:stdlib.bzl", "emit_stdlib")
 def _go_toolchain_impl(ctx):
     sdk = ctx.attr.sdk[GoSDK]
     cross_compile = ctx.attr.goos != sdk.goos or ctx.attr.goarch != sdk.goarch
+
+    # Custom go_toolchain declarations may supply individual executables.
+    sdk_tools = {}
+    if ctx.executable.pack:
+        sdk_tools["pack"] = ctx.executable.pack
+    if ctx.executable.covdata:
+        sdk_tools["covdata"] = ctx.executable.covdata
+    for target, name in ctx.attr.tools.items():
+        if name in sdk_tools:
+            fail("duplicate SDK tool: " + name)
+        tool = target[DefaultInfo].files_to_run.executable
+        if not tool:
+            fail("{} must provide an executable for {}".format(target.label, name))
+        sdk_tools[name] = tool
+    if "pack" not in sdk_tools:
+        fail("go_toolchain requires pack")
     return [
         ctx.attr.sdk[DefaultInfo],
         platform_common.ToolchainInfo(
@@ -47,9 +63,8 @@ def _go_toolchain_impl(ctx):
             sdk = sdk,
 
             # Internal fields -- may be read by emit functions.
+            _sdk_tools = sdk_tools,
             _builder = ctx.executable.builder,
-            _pack = ctx.executable.pack,
-            _covdata = ctx.executable.covdata,
         ),
     ]
 
@@ -64,7 +79,6 @@ go_toolchain = rule(
             doc = "Tool used to execute most Go actions",
         ),
         "pack": attr.label(
-            mandatory = True,
             cfg = "exec",
             executable = True,
             doc = "Tool used to pack object files into archives",
@@ -90,6 +104,10 @@ go_toolchain = rule(
             doc = "The SDK this toolchain is based on",
         ),
         # Optional extras to a toolchain
+        "tools": attr.label_keyed_string_dict(
+            cfg = "exec",
+            doc = "Maps executable labels to SDK command names.",
+        ),
         "link_flags": attr.string_list(
             doc = "Flags passed to the Go internal linker",
         ),
@@ -101,7 +119,7 @@ go_toolchain = rule(
     provides = [platform_common.ToolchainInfo],
 )
 
-def declare_go_toolchains(exec_goos, sdk, builder, pack, covdata):
+def declare_go_toolchains(exec_goos, sdk, builder, tools):
     """Declares go_toolchain targets for each platform."""
     for p in PLATFORMS:
         if p.cgo:
@@ -121,8 +139,7 @@ def declare_go_toolchains(exec_goos, sdk, builder, pack, covdata):
             goarch = p.goarch,
             sdk = sdk,
             builder = builder,
-            pack = pack,
-            covdata = covdata,
+            tools = tools,
             link_flags = link_flags,
             cgo_link_flags = cgo_link_flags,
             tags = ["manual"],
